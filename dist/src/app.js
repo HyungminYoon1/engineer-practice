@@ -189,17 +189,17 @@ function render(){
   if(store.state.active&&['guide','concepts','practice','review','scope'].includes(route))route='exam';
   content.replaceChildren();$('page-label').textContent=names[route];
   for(const nav of document.querySelectorAll('[data-route]')){if(nav.dataset.route===route)nav.setAttribute('aria-current','page');else nav.removeAttribute('aria-current');}
-  ({home:renderHome,guide:renderGuide,concepts:renderConcepts,practice:renderPractice,review:renderReview,exam:renderExam,scope:renderScope,settings:renderSettings,account:()=>content.append(heading('WEB LAB 계정','기존 인터넷보안 계정으로 두 학습실을 이용하세요.'),accountView(account))})[route]();notice();updateClock();updateAccountStatus();
+  ({home:renderHome,guide:renderGuide,concepts:renderConcepts,practice:renderPractice,review:renderReview,exam:renderExam,scope:renderScope,settings:renderSettings,account:()=>content.append(heading('WEB LAB 계정','정보처리기사 학습 기록을 연결하세요.'),accountView(account))})[route]();notice();updateClock();updateAccountStatus();
 }
 function updateClock(){const session=store.state.active;const seconds=session?remainingSeconds(session):null;$('session-clock').hidden=seconds===null;if(seconds!==null)$('session-clock').textContent=`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;}
 function tick(){updateClock();if(store.state.active?.mode==='mock'&&remainingSeconds(store.state.active)===0)finishSession(true);}
 for(const nav of document.querySelectorAll('[data-route]'))nav.addEventListener('click',()=>go(nav.dataset.route));
 window.addEventListener('hashchange',()=>{const value=location.hash.slice(1);if(Object.hasOwn(names,value)){route=value;render();}});
 window.addEventListener('storage',event=>{if(account.session&&(event.key===account.session.key||event.key===null)){account.session.storageChanged();return;}if(!account.session&&(event.key===KEY||event.key===null)){guest.refresh();if(!practice?.composing)render();}});
-window.addEventListener('online',()=>void account.session?.flush({pull:true}));
-window.addEventListener('pagehide',()=>clearInterval(timer));
+window.addEventListener('online',()=>void account.session?.flush({pull:true,automatic:true}));
+window.addEventListener('pagehide',event=>{clearInterval(timer);if(event.persisted)account.changedAuth();});
 window.addEventListener('focus',()=>{tick();void account.checkIdentity();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();void account.checkIdentity();}});
-window.addEventListener('pageshow',()=>{clearInterval(timer);timer=setInterval(tick,1000);tick();});
+window.addEventListener('pageshow',event=>{if(event.persisted)void account.restore();clearInterval(timer);timer=setInterval(tick,1000);tick();});
 route=Object.hasOwn(names,location.hash.slice(1))?location.hash.slice(1):'home';
 render();timer=setInterval(tick,1000);tick();void account.restore();

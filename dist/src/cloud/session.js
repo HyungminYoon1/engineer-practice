@@ -8,12 +8,20 @@ export function createCloudSession({storage,user,transport,onChange=()=>{},sched
   const emit=(changed=false)=>{if(!closed)onChange(changed);};
   function validBox(b){if(b?.version!==1||b.appId!==APP||b.userId!==user.id)throw new Error('INVALID_BOX');envelope(b.base,user.id);bounded(b.local);if(b.pending){const p=b.pending;if(!['push','reset'].includes(p.kind)||p.request?.appId!==APP||p.request?.userId!==user.id||!uuid(p.request?.operationId)||!uuid(p.request?.epoch)||!Number.isSafeInteger(p.request?.baseRevision))throw new Error('INVALID_PENDING');if(p.kind==='push')bounded(p.request.state);}if(b.remote)envelope(b.remote,user.id);return b;}
   function persist(next,replace=false){
+    if(closed)return false;
     try{validBox(next);const raw=JSON.stringify(next);if(raw.length>MAX_BOX)throw new Error('QUOTA');if(!replace&&storage.getItem(key)!==baseline)throw new Error('CHANGED');storage.setItem(key,raw);if(storage.getItem(key)!==raw)throw new Error('UNCERTAIN');baseline=raw;rawBackup=raw;box=next;return true;}
     catch{blocked='storage';error='기기에 안전하게 저장하지 못했습니다. 현재 화면과 저장 원본을 백업한 뒤 계정 기록으로 다시 연결해 주세요.';emit();return false;}
   }
   const fresh=cloud=>({version:1,appId:APP,userId:user.id,base:cloud,local:structuredClone(cloud.state),pending:null,remote:null});
   async function identity(){const current=await transport.session();if(closed)return false;if(!current?.emailVerified||current.id!==user.id){needsLogin=true;blocked='identity';throw{code:'AUTH_REQUIRED'};}return true;}
-  function later(delay=700){if(!schedule||closed||blocked||needsLogin)return;clearTimeout(timer);timer=setTimeout(()=>void api.flush(),delay);}
+  let retryAttempt=0, retryAt=0;
+  function noteFailure(){
+    const base=Math.min(240000,15000*2**retryAttempt);
+    retryAt=Date.now()+base+Math.floor(Math.random()*Math.min(base/3,60000));
+    retryAttempt=Math.min(retryAttempt+1,4);
+  }
+  function clearFailure(){retryAttempt=0;retryAt=0;}
+  function later(delay=700){if(!schedule||closed||blocked||needsLogin)return;clearTimeout(timer);timer=setTimeout(()=>void api.flush({automatic:true}),Math.max(delay,retryAt-Date.now()));}
   function accept(cloud,base=box.base.state){
     if(cloud.epoch!==box.base.epoch){persist({...box,remote:cloud});blocked='epoch';error='다른 기기에서 정보처리기사 기록을 초기화했습니다. 이 기기 기록은 보존했습니다.';return false;}
     const result=merge(base,box.local,cloud.state);
@@ -39,8 +47,9 @@ export function createCloudSession({storage,user,transport,onChange=()=>{},sched
         lastSynced=Date.now();emit(!same(before,box.local));
       }
       if(pull&&!closed&&!blocked&&!box.pending){if(!await identity())return;const cloud=envelope(await transport.rpc('engineer_pull',{appId:APP,userId:user.id}),user.id);if(closed||blocked)return;const prior=box.local;if(accept(cloud)){lastSynced=Date.now();emit(!same(prior,box.local));}}
-    }catch(e){error=publicError(e);if(['AUTH_REQUIRED','28000'].includes(e?.code)||e?.status===401||e?.status===403){needsLogin=true;blocked='identity';}else if(['22023','23514','42501'].includes(e?.code))blocked='invalid';}
-    finally{busy=false;emit();if(api.pendingCount&&!blocked)later(error?15000:700);}
+      clearFailure();
+    }catch(e){error=publicError(e);noteFailure();if(['AUTH_REQUIRED','28000'].includes(e?.code)||e?.status===401||e?.status===403){needsLogin=true;blocked='identity';}else if(['22023','23514','42501'].includes(e?.code))blocked='invalid';}
+    finally{busy=false;emit();if(api.pendingCount&&!blocked)later();}
   }
   const api={user,key,
     get state(){return box?.local??null;},get available(){return !!box&&!closed&&!blocked&&!needsLogin&&box.pending?.kind!=='reset';},get error(){return error;},get busy(){return busy;},get blocked(){return blocked;},get needsLogin(){return needsLogin;},get lastSynced(){return lastSynced;},
@@ -51,11 +60,15 @@ export function createCloudSession({storage,user,transport,onChange=()=>{},sched
       try{baseline=storage.getItem(key);rawBackup=baseline;if(baseline){if(baseline.length>MAX_BOX)throw new Error('SIZE');box=validBox(JSON.parse(baseline));if(box.remote){blocked=box.remote.epoch!==box.base.epoch?'epoch':'conflict';error='전송을 멈춘 기록이 있습니다. 백업 후 계정 화면에서 확인해 주세요.';}}}
       catch{blocked='storage';error='기기의 계정 기록을 읽지 못했습니다. 원본을 보존했습니다.';emit(true);return;}
       if(box){emit(true);await api.flush({pull:true});return;}
-      busy=true;emit();try{if(!await identity())return;const cloud=envelope(await transport.rpc('engineer_pull',{appId:APP,userId:user.id}),user.id);if(closed)return;if(persist(fresh(cloud)))lastSynced=Date.now();}
-      catch(e){error=publicError(e);if(e?.code==='AUTH_REQUIRED')needsLogin=true;}finally{busy=false;emit(true);}
+      busy=true;emit();try{if(!await identity())return;const cloud=envelope(await transport.rpc('engineer_pull',{appId:APP,userId:user.id}),user.id);if(closed)return;if(persist(fresh(cloud))){lastSynced=Date.now();clearFailure();}}
+      catch(e){error=publicError(e);noteFailure();if(e?.code==='AUTH_REQUIRED')needsLogin=true;}finally{busy=false;emit(true);}
     },
     change(next){if(!api.available){error=error||'계정 기록을 먼저 연결해 주세요.';emit();return false;}bounded(next);const ok=persist({...box,local:structuredClone(next)});if(ok){emit();later();}return ok;},
-    flush({pull=false}={}){if(work)return work;clearTimeout(timer);work=execute(pull).finally(()=>{work=null;});return work;},
+    flush({pull=false,automatic=false}={}){
+      if(work)return work;
+      if(automatic&&Date.now()<retryAt){if(this.pendingCount)later();return Promise.resolve();}
+      clearTimeout(timer);work=execute(pull).finally(()=>{work=null;});return work;
+    },
     importState(guest){return api.change(importGuest(box.local,guest));},
     restore(raw){return api.change(parseBackup(raw));},
     async resolve(choice){if(blocked!=='conflict'||!['local','remote'].includes(choice))return;const result=merge(box.base.state,box.local,box.remote.state,choice);if(!result.state)throw new Error('제출된 시험이나 저장 한도 충돌은 두 기록을 백업한 뒤 최신 계정 기록으로 다시 연결해 주세요.');if(persist({...box,base:box.remote,local:result.state,pending:null,remote:null})){blocked='';error='';emit(true);await api.flush();}},

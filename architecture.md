@@ -4,6 +4,9 @@
 
 Independent public static GitHub Pages application at `/engineer-practice/`. Korean Information Processing Engineer written-practical preparation: concept paths, typed answers, trace review, spaced review, local history, a 20-item diagnostic and 150-minute mock sessions. GitHub Pages HTML/CSS/ES modules with optional Neon Auth/Data API synchronization approved on 2026-10-22. Existing Internet Security accounts become WEB LAB accounts in the same managed Auth realm, with unchanged IDs/passwords. Independent repositories, guest learning, content and grading stay intact. No analytics, AI API or public ranking. The gallery remains static.
 
+
+The independent WEB LAB account site owns credential and email-code forms and browser sign-out. This app links there with a registered app ID; its #account screen owns explicit sync, import, backup and reset. A remembered choice applies only to its verified user UUID. Existing guest and per-user queues keep their original bytes. Authentication-change messages carry only a fixed invalidation string. Transient sync failures use exponential backoff with jitter up to five minutes.
+
 ## Layers
 
 - `dist/src/curriculum.js`: immutable original concept explanations, prerequisites, comparisons and primary reference metadata.
@@ -16,7 +19,7 @@ Independent public static GitHub Pages application at `/engineer-practice/`. Kor
 - `dist/src/cloud/sync.js`: pure bounded three-way merge and explicit guest import. No DOM, storage or network.
 - `dist/src/cloud/session.js`: account-bound durable snapshot queue, CAS revisions/reset epochs, readback and conflict recovery. Reuses version-1 store mutations through isolated memory storage.
 - `dist/src/cloud/neon.js`, `auth-events.js`: pinned self-hosted Neon adapter and same-origin session-change notification without credentials/identity in messages.
-- `dist/src/cloud/account.js`, `view.js`: optional account orchestration and safe DOM forms. No SQL or privileged credentials.
+- `dist/src/cloud/account.js`, `view.js`: optional account orchestration, opt-in and record management. No SQL or privileged credentials.
 - `database/`: additive `engineer_private` schema, forced RLS, restricted RPCs and NOLOGIN/NOBYPASSRLS runtime role. Reuses the existing Auth service, never `study_private` tables.
 - `dist/src/view.js`: safe DOM construction, question/concept/trace rendering. Text is assigned with `textContent`; no untrusted HTML interpolation.
 - `dist/src/app.js`: routing, form/input/timer lifecycle, bounded session orchestration, persistence status and accessible focus.

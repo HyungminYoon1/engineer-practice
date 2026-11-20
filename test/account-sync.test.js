@@ -50,3 +50,10 @@ test('reset confirmation cannot discard remote work discovered after confirmatio
   const f=fixture(),s=f.session();await s.start();f.cloud={...f.cloud,revision:1,state:{...emptyState(),attempts:[attempt()]}};
   assert.equal(await s.clear(),false);assert.equal(f.cloud.state.attempts.length,1);assert.equal(f.writes,0);
 });
+test('a pending snapshot waits through automatic backoff and manual retry settles the same write',async t=>{
+  let now=Date.UTC(2026,10,20);t.mock.method(Date,'now',()=>now);t.mock.method(Math,'random',()=>0.5);
+  const f=fixture(),s=f.session();await s.start();s.append(attempt());f.lost=true;await s.flush();
+  assert.equal(s.pendingCount,1);now+=16000;await s.flush({automatic:true});assert.equal(f.writes,1);
+  await s.flush();assert.equal(s.pendingCount,0);assert.equal(f.writes,2);assert.equal(f.cloud.state.attempts.length,1);
+  s.stop();
+});
