@@ -163,7 +163,18 @@ function renderActive(session){
   input.addEventListener('input',()=>{if(!editable())return;const current=store.state.active;const next=structuredClone(current);next.answers[session.index]=input.value;const ok=store.active(next);saved.textContent=ok?(account.session?'기기에 저장 · 서버 동기화 상태는 상단에서 확인하세요.':'답안 저장됨'):'저장하지 못함 · 입력한 답안을 복사하고 저장 상태를 확인하세요.';saveNotice(ok);updateMap();});
   const map=el('div',{class:'exam-map'}),flag=el('input',{id:'exam-flag',type:'checkbox',checked:session.flagged.includes(session.index)});
   flag.addEventListener('change',()=>{if(!editable())return;const next=structuredClone(store.state.active);next.flagged=flag.checked?[...new Set([...next.flagged,session.index])]:next.flagged.filter(n=>n!==session.index);saveNotice(store.active(next));updateMap();});
-  function move(index){if(!editable())return;const current=store.state.active;saveNotice(store.active({...structuredClone(current),index}));render();$('exam-answer')?.focus({preventScroll:true});}
+  function move(index){
+    if(!editable())return;
+    const current=store.state.active;
+    saveNotice(store.active({...structuredClone(current),index}));
+    render();
+    const heading=content.querySelector('.page-heading h1');
+    if(heading){
+      heading.tabIndex=-1;
+      heading.focus({preventScroll:true});
+      heading.closest('.page-heading').scrollIntoView({block:'start',behavior:'instant'});
+    }
+  }
   function updateMap(){
     const current=store.state.active;if(!current)return;
     const text=progress(current);
