@@ -23,7 +23,19 @@ const entropy=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 function notice(message=store.error){$('storage-notice').textContent=message;$('storage-notice').hidden=!message;}
 function saveNotice(saved){notice(saved?'':store.error);$('storage-mode').textContent=storageLabel();}
 function heading(title,description='',actions=null){return el('div',{class:'page-heading'},el('div',{},el('p',{class:'eyebrow'},'INFORMATION PROCESSING / PRACTICAL'),el('h1',{},title),description?el('p',{class:'muted small'},description):null),actions);}
-function go(next){if(!Object.hasOwn(names,next))next='home';if(store.state.active&&['guide','concepts','practice','review','scope'].includes(next))next='exam';route=next;history.replaceState(null,'','#'+next);render();content.focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});}
+function go(next, fromHistory=false) {
+  if (!Object.hasOwn(names,next)) next='home';
+  if (store.state.active && ['guide','concepts','practice','review','scope'].includes(next)) next='exam';
+  const current=location.hash.slice(1)||'home';
+  if (current!==next) {
+    if (fromHistory) history.replaceState(null,'','#'+next);
+    else history.pushState(null,'','#'+next);
+  }
+  route=next;
+  render();
+  content.focus({preventScroll:true});
+  window.scrollTo({top:0,behavior:'instant'});
+}
 function openConcept(id){if(!getConcept(id))return;selectedConcept=id;conceptQuery='';conceptGroup='all';go('concepts');}
 const leaveDraft=()=>!practice||practice.graded||!practice.answer.trim()||window.confirm('작성 중인 답안을 버리고 문제를 바꿀까요?');
 function openQuestion(code,concept=null){
@@ -238,7 +250,7 @@ function render(){
 function updateClock(){const session=store.state.active;const seconds=session?remainingSeconds(session):null;$('session-clock').hidden=seconds===null;if(seconds!==null)$('session-clock').textContent=`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;}
 function tick(){updateClock();if(store.state.active?.mode==='mock'&&remainingSeconds(store.state.active)===0)finishSession(true);}
 for(const nav of document.querySelectorAll('[data-route]'))nav.addEventListener('click',()=>go(nav.dataset.route));
-window.addEventListener('hashchange',()=>{const value=location.hash.slice(1);if(Object.hasOwn(names,value)){route=value;render();}});
+window.addEventListener('hashchange',()=>go(location.hash.slice(1),true));
 window.addEventListener('storage',event=>{if(account.session&&(event.key===account.session.key||event.key===null)){account.session.storageChanged();return;}if(!account.session&&(event.key===KEY||event.key===null)){guest.refresh();if(!practice?.composing)render();}});
 window.addEventListener('online',()=>void account.session?.flush({pull:true,automatic:true}));
 window.addEventListener('pagehide',event=>{clearInterval(timer);if(event.persisted)account.changedAuth();});
