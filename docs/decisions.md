@@ -133,3 +133,7 @@
 - Rationale: protect existing typed answers and legacy grades without inventing an exam authority or silently selecting one device's clock. Reuse established guest mutations through an isolated memory adapter.
 - Affected: cloud/sync.js, session.js, app.js, database/001-account-sync.sql, docs/account-sync.md, domain/SQL/browser tests.
 - Review: retry after committed-but-lost responses, new edits during flight, reset in flight, mixed active/completed exam, capacity, identity switch, local readback failure. LocalStorage comparisons are not atomic across tabs. Browser storage failure can leave an input unsaved; UI must not say it was recorded.
+
+## 2026-12-23 · 일반 답안 보호
+
+미채점 답안을 브라우저에서 새로고침하면 복구되지 않는다. 답안을 추가로 저장하면 계정 전환과 기록 삭제 시 별도 정리 정책이 필요하다. dist/src/app.js에서 미채점 답안이 있는 경우에만 브라우저의 이탈 확인을 요청한다. 별도 저장 키는 추가하지 않는다. 모바일 강제 종료 시 경고가 보장되지 않으며, 채점 후에는 경고하지 않는지 확인한다.

@@ -242,10 +242,19 @@ function buildPrintSheet(codes,answers){
 function printQuestions(codes,answers){buildPrintSheet(codes,answers);window.print();}
 window.addEventListener('beforeprint',()=>{if(store.state.active)buildPrintSheet(store.state.active.codes,false);});
 function render(){
+  const field=document.activeElement;
+  const cursor=field?.id==='practice-answer' ? {
+    draft:practice,start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection
+  } : null;
   if(store.state.active&&['guide','concepts','practice','review','scope'].includes(route))route='exam';
   content.replaceChildren();$('page-label').textContent=names[route];
   for(const nav of document.querySelectorAll('[data-route]')){if(nav.dataset.route===route)nav.setAttribute('aria-current','page');else nav.removeAttribute('aria-current');}
   ({home:renderHome,guide:renderGuide,concepts:renderConcepts,practice:renderPractice,review:renderReview,exam:renderExam,scope:renderScope,settings:renderSettings,account:()=>content.append(heading('WEB LAB 계정','정보처리기사 학습 기록을 연결하세요.'),accountView(account))})[route]();notice();updateClock();updateAccountStatus();
+  if(cursor && cursor.draft===practice && route==='practice' && !practice?.graded){
+    const answer=$('practice-answer');
+    answer?.focus({preventScroll:true});
+    answer?.setSelectionRange(cursor.start,cursor.end,cursor.direction);
+  }
 }
 function updateClock(){const session=store.state.active;const seconds=session?remainingSeconds(session):null;$('session-clock').hidden=seconds===null;if(seconds!==null)$('session-clock').textContent=`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;}
 function tick(){updateClock();if(store.state.active?.mode==='mock'&&remainingSeconds(store.state.active)===0)finishSession(true);}
@@ -253,6 +262,11 @@ for(const nav of document.querySelectorAll('[data-route]'))nav.addEventListener(
 window.addEventListener('hashchange',()=>go(location.hash.slice(1),true));
 window.addEventListener('storage',event=>{if(account.session&&(event.key===account.session.key||event.key===null)){account.session.storageChanged();return;}if(!account.session&&(event.key===KEY||event.key===null)){guest.refresh();if(!practice?.composing)render();}});
 window.addEventListener('online',()=>void account.session?.flush({pull:true,automatic:true}));
+window.addEventListener('beforeunload',event=>{
+  if(!practice || practice.graded || !practice.answer.trim())return;
+  event.preventDefault();
+  event.returnValue=true;
+});
 window.addEventListener('pagehide',event=>{clearInterval(timer);if(event.persisted)account.changedAuth();});
 window.addEventListener('focus',()=>{tick();void account.checkIdentity();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();void account.checkIdentity();}});
