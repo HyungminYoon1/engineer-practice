@@ -10,6 +10,7 @@ import { el, button, questionBody, traceView, relatedConcepts, referenceLink, me
 const $=id=>document.getElementById(id), content=$('content');
 const storage={getItem:key=>window.localStorage.getItem(key),setItem:(key,value)=>window.localStorage.setItem(key,value),removeItem:key=>window.localStorage.removeItem(key)};
 const guest=createStore(storage);let store=guest;
+let examEditor=null;
 const names={home:'오늘 학습',guide:'학습 길잡이',concepts:'개념 학습',practice:'문제 풀이',review:'복습 노트',exam:'진단 · 모의시험',scope:'학습 범위',settings:'학습 기록 · 설정',account:'WEB LAB 계정'};
 let route='home',selectedGuide='code',selectedConcept='pointers',conceptQuery='',conceptGroup='all';
 let filters={group:'all',language:'all',difficulty:'all',concept:null},practiceCode='C01.0',practice=null,finishedSession=null,timer=0;
@@ -184,6 +185,12 @@ function renderActive(session){
   content.append(title);
   const card=el('section',{class:'panel question-card'},el('div',{class:'question-meta'},chip(q.group),el('span',{class:'mono'},`문항 ${session.index+1}`)),questionBody(q)),aside=el('aside',{class:'panel answer-panel'});
   const input=el('textarea',{id:'exam-answer',rows:5,maxlength:1200,value:session.answers[session.index],spellcheck:'false'}),saved=el('p',{class:'answer-help'},'답안은 입력할 때 자동 저장됩니다. 제출 전에는 채점하지 않습니다.');
+  const editor=examEditor={input,id:session.id,index:session.index,composing:false,pending:false};
+  input.addEventListener('compositionstart',()=>{editor.composing=true;});
+  input.addEventListener('compositionend',()=>{
+    editor.composing=false;
+    if(editor.pending)setTimeout(()=>{if(editor===examEditor && !editor.composing)render();},0);
+  });
   const editable=()=>{const current=store.state.active;if(!current||current.id!==session.id)return false;if(!canEditSession(current)){finishSession(true);return false;}return true;};
   input.addEventListener('input',()=>{if(!editable())return;const current=store.state.active;const next=structuredClone(current);next.answers[session.index]=input.value;const ok=store.active(next);saved.textContent=ok?(account.session?'기기에 저장 · 서버 동기화 상태는 상단에서 확인하세요.':'답안 저장됨'):'저장하지 못함 · 입력한 답안을 복사하고 저장 상태를 확인하세요.';saveNotice(ok);updateMap();});
   const map=el('div',{class:'exam-map'}),flag=el('input',{id:'exam-flag',type:'checkbox',checked:session.flagged.includes(session.index)});
@@ -243,6 +250,11 @@ function printQuestions(codes,answers){buildPrintSheet(codes,answers);window.pri
 window.addEventListener('beforeprint',()=>{if(store.state.active)buildPrintSheet(store.state.active.codes,false);});
 function render(){
   const field=document.activeElement;
+  const previousExam=examEditor;
+  const examCursor=previousExam && field===previousExam.input ? {
+    start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection,value:field.value
+  } : null;
+  examEditor=null;
   const cursor=field?.id==='practice-answer' ? {
     draft:practice,start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection
   } : null;
@@ -250,6 +262,11 @@ function render(){
   content.replaceChildren();$('page-label').textContent=names[route];
   for(const nav of document.querySelectorAll('[data-route]')){if(nav.dataset.route===route)nav.setAttribute('aria-current','page');else nav.removeAttribute('aria-current');}
   ({home:renderHome,guide:renderGuide,concepts:renderConcepts,practice:renderPractice,review:renderReview,exam:renderExam,scope:renderScope,settings:renderSettings,account:()=>content.append(heading('WEB LAB 계정','정보처리기사 학습 기록을 연결하세요.'),accountView(account))})[route]();notice();updateClock();updateAccountStatus();
+  if(examCursor && examEditor && previousExam.id===examEditor.id &&
+    previousExam.index===examEditor.index && examCursor.value===examEditor.input.value){
+    examEditor.input.focus({preventScroll:true});
+    examEditor.input.setSelectionRange(examCursor.start,examCursor.end,examCursor.direction);
+  }
   if(cursor && cursor.draft===practice && route==='practice' && !practice?.graded){
     const answer=$('practice-answer');
     answer?.focus({preventScroll:true});
@@ -260,7 +277,16 @@ function updateClock(){const session=store.state.active;const seconds=session?re
 function tick(){updateClock();if(store.state.active?.mode==='mock'&&remainingSeconds(store.state.active)===0)finishSession(true);}
 for(const nav of document.querySelectorAll('[data-route]'))nav.addEventListener('click',()=>go(nav.dataset.route));
 window.addEventListener('hashchange',()=>go(location.hash.slice(1),true));
-window.addEventListener('storage',event=>{if(account.session&&(event.key===account.session.key||event.key===null)){account.session.storageChanged();return;}if(!account.session&&(event.key===KEY||event.key===null)){guest.refresh();if(!practice?.composing)render();}});
+window.addEventListener('storage',event=>{
+  if(account.session){
+    if(event.key===account.session.key||event.key===null)account.session.storageChanged();
+    return;
+  }
+  if(event.key!==KEY && event.key!==null)return;
+  guest.refresh();
+  if(examEditor?.composing)examEditor.pending=true;
+  else if(!practice?.composing)render();
+});
 window.addEventListener('online',()=>void account.session?.flush({pull:true,automatic:true}));
 window.addEventListener('beforeunload',event=>{
   if(!practice || practice.graded || !practice.answer.trim())return;
