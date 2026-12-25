@@ -46,4 +46,48 @@ export const checks = {
     await route("practice");
     assert.equal(await draft.inputValue(), "");
   },
+  async I07(page) {
+    await page.click("[data-route=exam]");
+    await page.getByRole("button", {name:"진단평가 시작"}).click();
+    const field = page.locator("#exam-answer");
+    await field.fill("첫 답안");
+    const other = await page.context().newPage();
+    try {
+      await other.goto(page.url());
+      await other.locator("#exam-answer").waitFor();
+      await page.bringToFront();
+      await field.focus();
+      await field.evaluate(el => el.setSelectionRange(1, 2));
+      await other.bringToFront();
+      await other.click('button[aria-label^="2번 문제"]');
+      await other.fill("#exam-answer", "둘째 답안");
+      await page.bringToFront();
+      await page.locator('button[aria-label^="2번 문제, 답안 있음"]').waitFor();
+      assert.equal(await page.innerText(".exam-map .current"), "01");
+      assert.equal(await field.inputValue(), "첫 답안");
+      assert.deepEqual(await field.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true,1,2]);
+      await page.check("#exam-flag");
+      await other.locator('button[aria-label*="다시 볼 문제"]').waitFor();
+      assert.equal(await other.innerText(".exam-map .current"), "02");
+      await page.click('button[aria-label^="2번 문제"]');
+      assert.equal(await field.inputValue(), "둘째 답안");
+      other.once("dialog", d => d.accept());
+      await other.getByRole("button", {name:"시험 제출",exact:true}).click();
+      await field.waitFor({state:"detached"});
+      assert.equal(await other.locator("#exam-answer").count(), 0);
+    } finally {
+      await other.close();
+    }
+  },
+  async I12(page) {
+    await page.click("[data-route=concepts]");
+    const entries = page.locator(".concept-index button");
+    const chosen = entries.nth(12);
+    await chosen.press("Enter");
+    assert(await chosen.evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Tab");
+    assert(await entries.nth(13).evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Shift+Tab");
+    assert(await chosen.evaluate(el => el === document.activeElement));
+  },
 };

@@ -11,10 +11,12 @@ const $=id=>document.getElementById(id), content=$('content');
 const storage={getItem:key=>window.localStorage.getItem(key),setItem:(key,value)=>window.localStorage.setItem(key,value),removeItem:key=>window.localStorage.removeItem(key)};
 const guest=createStore(storage);let store=guest;
 let examEditor=null;
+// Keep each open exam on its own question. The saved index is the resume point for a new tab.
+let examPosition=null;
 const names={home:'오늘 학습',guide:'학습 길잡이',concepts:'개념 학습',practice:'문제 풀이',review:'복습 노트',exam:'진단 · 모의시험',scope:'학습 범위',settings:'학습 기록 · 설정',account:'WEB LAB 계정'};
 let route='home',selectedGuide='code',selectedConcept='pointers',conceptQuery='',conceptGroup='all';
 let filters={group:'all',language:'all',difficulty:'all',concept:null},practiceCode='C01.0',practice=null,finishedSession=null,timer=0;
-const account=createAccountController({storage,guest,download:downloadText,onIdentity:()=>{store=account.store;practice=null;finishedSession=null;$('print-area').replaceChildren();route='account';},onChange:changed=>{store=account.store;updateAccountStatus();if(changed||route==='account')render();}});
+const account=createAccountController({storage,guest,download:downloadText,onIdentity:()=>{store=account.store;practice=null;finishedSession=null;examPosition=null;$('print-area').replaceChildren();route='account';},onChange:changed=>{store=account.store;updateAccountStatus();if(changed||route==='account')render();}});
 function storageLabel(){
   if(account.session)return '계정 기록 · 전송 대기본은 기기에 보관';
   return store.available?'비로그인 · 이 브라우저에 저장':'비로그인 · 이번 기록은 화면에만 유지';
@@ -82,7 +84,12 @@ function renderConcepts(){
   const search=el('input',{id:'concept-search',type:'search',placeholder:'개념 찾기',value:conceptQuery,maxlength:80,onInput:event=>{conceptQuery=event.target.value;updateList();}});
   content.append(el('div',{class:'filters'},chooseSelect('concept-group','영역',[['all','모든 영역'],...groups.map(g=>[g.id,g.name])],conceptGroup,value=>{conceptGroup=value;updateList();}),el('div',{class:'field'},el('label',{for:'concept-search'},'검색'),search)));
   content.append(el('div',{class:'concept-layout'},list,article));
-  function updateList(){const entries=concepts.filter(c=>(conceptGroup==='all'||c.group===conceptGroup)&&[c.title,c.rule,c.id].join(' ').toLowerCase().includes(conceptQuery.toLowerCase()));article.hidden=!entries.length;if(entries.length&&!entries.some(c=>c.id===selectedConcept))selectedConcept=entries[0].id;list.replaceChildren(...entries.map(c=>button([el('span',{},c.title),el('small',{},conceptStatus(c.id,store.state.attempts).label)],()=>{selectedConcept=c.id;updateList();},c.id===selectedConcept?'selected':'')));if(!entries.length)list.append(el('p',{class:'muted small'},'조건에 맞는 개념이 없습니다.'));if(entries.length)updateArticle();}
+  function updateList(){const entries=concepts.filter(c=>(conceptGroup==='all'||c.group===conceptGroup)&&[c.title,c.rule,c.id].join(' ').toLowerCase().includes(conceptQuery.toLowerCase()));article.hidden=!entries.length;if(entries.length&&!entries.some(c=>c.id===selectedConcept))selectedConcept=entries[0].id;list.replaceChildren(...entries.map(c=>button([el('span',{},c.title),el('small',{},conceptStatus(c.id,store.state.attempts).label)],event=>{
+      selectedConcept=c.id;
+      list.querySelector('.selected')?.classList.remove('selected');
+      event.currentTarget.classList.add('selected');
+      updateArticle();
+    },c.id===selectedConcept?'selected':'')));if(!entries.length)list.append(el('p',{class:'muted small'},'조건에 맞는 개념이 없습니다.'));if(entries.length)updateArticle();}
   function updateArticle(){const c=getConcept(selectedConcept),status=conceptStatus(c.id,store.state.attempts);article.replaceChildren(el('div',{class:'row spread'},chip(c.group),el('span',{class:'status-chip'},status.label)),el('h2',{class:'section-gap'},c.title),el('p',{class:'concept-rule'},c.rule),el('div',{class:'example-block'},el('h3',{},'작은 예시'),el('p',{},c.example)),el('h3',{},'구별할 지점'),el('p',{},c.pitfall));if(c.prerequisites.length)article.append(el('h3',{class:'section-gap'},'먼저 익힐 개념'),relatedConcepts(c.prerequisites,id=>{selectedConcept=id;conceptQuery='';conceptGroup='all';search.value='';$('concept-group').value='all';updateList();}));article.append(el('div',{class:'row section-gap'},button('이 개념 문제 풀기',()=>openQuestion(preferredPractice(c.id),c.id))),referenceLink(c.reference));}
   updateList();updateArticle();
 }
@@ -168,7 +175,12 @@ function finishSession(automatic=false){
 }
 function renderExam(){
   const active=store.state.active;
-  if(active){renderActive(active);return;}
+  if(active){
+    if(examPosition?.id!==active.id)examPosition={id:active.id,index:active.index};
+    renderActive({...active,index:examPosition.index});
+    return;
+  }
+  examPosition=null;
   if(finishedSession){renderResult(finishedSession);return;}
   content.append(heading('진단 · 모의시험','학습 출발점과 실전 답안 작성 경험을 따로 확인합니다.'));
   content.append(el('div',{class:'exam-options'},el('section',{class:'panel exam-option'},el('p',{class:'eyebrow'},'DIAGNOSTIC'),el('h2',{},'학습 출발점 확인'),el('ul',{},el('li',{},'20문항 · 시간 제한 없음'),el('li',{},'네 영역을 균형 있게 확인'),el('li',{},'제출 후 문항별 해설과 취약 영역 확인')),button('진단평가 시작',()=>startSession('diagnostic'))),el('section',{class:'panel exam-option'},el('p',{class:'eyebrow'},'MOCK EXAM'),el('h2',{},'150분 실전 연습'),el('ul',{},el('li',{},'20문항 · 문항당 5점 · 100점'),el('li',{},'답안 자동 저장 · 문제 이동 · 나중에 다시 보기'),el('li',{},'제출·시간 종료 후에만 정답과 해설 공개')),button('모의시험 시작',()=>startSession('mock')))));
@@ -217,7 +229,9 @@ function renderActive(session){
   function move(index){
     if(!editable())return;
     const current=store.state.active;
-    saveNotice(store.active({...structuredClone(current),index}));
+    const saved=store.active({...structuredClone(current),index});
+    if(saved || !account.session)examPosition={id:current.id,index};
+    saveNotice(saved);
     render();
     const heading=content.querySelector('.page-heading h1');
     if(heading){
@@ -228,9 +242,9 @@ function renderActive(session){
   }
   function updateMap(){
     const current=store.state.active;if(!current)return;
-    const text=progress(current);
+    const text=progress({...current,index:session.index});
     if(counter.textContent!==text)counter.textContent=text;
-    map.replaceChildren(...current.codes.map((code,i)=>button(String(i+1).padStart(2,'0'),()=>move(i),(current.answers[i].trim()?'answered ':'')+(current.flagged.includes(i)?'flagged ':'')+(i===current.index?'current':''),{'aria-label':`${i+1}번 문제${current.answers[i].trim()?', 답안 있음':''}${current.flagged.includes(i)?', 다시 볼 문제':''}`})));}
+    map.replaceChildren(...current.codes.map((code,i)=>button(String(i+1).padStart(2,'0'),()=>move(i),(current.answers[i].trim()?'answered ':'')+(current.flagged.includes(i)?'flagged ':'')+(i===session.index?'current':''),{'aria-label':`${i+1}번 문제${current.answers[i].trim()?', 답안 있음':''}${current.flagged.includes(i)?', 다시 볼 문제':''}`})));}
   aside.append(el('label',{for:'exam-answer'},'답안 작성'),input,saved,retry,backup,el('label',{class:'flag-control',for:'exam-flag'},flag,'나중에 다시 보기'),el('h3',{class:'section-gap'},'문항 이동'),map,el('div',{class:'row'},button('← 이전',()=>move(session.index-1),'button subtle',{disabled:session.index===0}),button('다음 →',()=>move(session.index+1),'button subtle',{disabled:session.index===19})),el('div',{class:'exam-controls'},button('시험 제출',()=>finishSession()),button('문제지 인쇄',()=>printQuestions(session.codes,false),'link-button'),button('시험 중단',()=>{if(!editable()||!window.confirm('시험을 중단하고 작성한 답안을 버릴까요? 완료 기록은 남기지 않습니다.'))return;saveNotice(store.active(null));finishedSession=null;render();},'link-button')),el('p',{class:'small muted section-gap'},'파란 칸: 답안 있음 · 밑줄: 다시 볼 문제. 정답·힌트는 제출 후 확인합니다.'));
   content.append(el('div',{class:'question-layout'},card,aside));updateMap();
 }
@@ -254,7 +268,7 @@ function renderSettings(){
   file.addEventListener('change',async()=>{const targetStore=store,picked=file.files?.[0];if(!picked)return;try{if(picked.size>MAX_BACKUP_SIZE)throw new Error('백업 파일이 너무 큽니다.');const bytes=await picked.arrayBuffer();if(store!==targetStore||!file.isConnected||file.files?.[0]!==picked)return;const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);parseBackup(raw);if(!window.confirm('이 앱의 현재 기록을 백업 파일의 기록으로 바꿀까요? 다른 앱의 기록은 변경하지 않습니다.'))return;const ok=store.restore(raw);
     saveNotice(ok);
     if(!ok){notice('백업을 복원하지 못했습니다. 작성 중인 답안과 기존 기록을 유지했습니다. 저장 공간과 브라우저 설정을 확인하세요.');return;}
-    finishedSession=null;practice=null;render();tick();}catch{if(file.isConnected&&file.files?.[0]===picked)notice('백업 형식이나 저장 상태를 확인하세요. 올바르지 않은 파일은 복원하지 않았습니다.');}finally{if(file.files?.[0]===picked)file.value='';}});
+    finishedSession=null;practice=null;examPosition=null;render();tick();}catch{if(file.isConnected&&file.files?.[0]===picked)notice('백업 형식이나 저장 상태를 확인하세요. 올바르지 않은 파일은 복원하지 않았습니다.');}finally{if(file.files?.[0]===picked)file.value='';}});
   backup.append(el('hr',{class:'divider'}),button('이 앱 기록 삭제',async()=>{if(!window.confirm('정보처리기사 실기 학습실의 풀이·시험·설정 기록을 모두 삭제할까요? 다른 앱의 데이터는 삭제하지 않습니다.'))return;const targetStore=store;const ok=await targetStore.clear();if(store!==targetStore)return;if(ok){finishedSession=null;practice=null;}saveNotice(ok);render();},'button danger'));
   content.append(el('div',{class:'settings-grid'},settings,backup),el('p',{class:'settings-note'},'풀이 최대 2048개·표시 문제 128개·완료 시험 20개를 보관합니다. 기록 개수 또는 전체 1,048,576자 한도를 넘으면 오래된 풀이부터 제외하며 진행 중 답안은 유지합니다. 동시 탭의 저장은 충돌할 수 있습니다. 같은 GitHub Pages 출처의 다른 앱도 브라우저 저장 공간에 접근할 수 있으므로 공용 기기에서는 사용 후 기록을 삭제하세요. 저장 실패나 손상은 안내하고 원본을 임의로 덮어쓰지 않습니다.'));
   content.append(el('section',{class:'panel section-gap'},el('h3',{},'시험 안내와 제작 범위'),el('p',{class:'small muted'},'공식 실기는 필답형 150분이며 합격기준은 60/100입니다. 이 앱의 문제는 자체 제작 학습 자료이고 영역별 출제 비율·공식 채점표·합격확률을 예측하지 않습니다. 코드·SQL 변형은 배포 전 실제 실행 결과를 검사합니다. 브라우저 안에서는 임의의 사용자 코드를 실행하거나 AI에 답안을 보내지 않습니다.'),referenceLink('exam')));
@@ -288,6 +302,9 @@ function render(){
     previousExam.index===examEditor.index && examCursor.value===examEditor.input.value){
     examEditor.input.focus({preventScroll:true});
     examEditor.input.setSelectionRange(examCursor.start,examCursor.end,examCursor.direction);
+  }else if(previousExam && examEditor && previousExam.id===examEditor.id &&
+    previousExam.index===examEditor.index && previousExam.input.value!==examEditor.input.value){
+    notice('다른 화면에서 이 문항의 답안이 변경되었습니다. 내용을 확인해 주세요.');
   }
   if(cursor && cursor.draft===practice && route==='practice' && !practice?.graded){
     const answer=$('practice-answer');
@@ -305,7 +322,11 @@ window.addEventListener('storage',event=>{
     return;
   }
   if(event.key!==KEY && event.key!==null)return;
+  const previousId=guest.state.active?.id;
   guest.refresh();
+  if(previousId && !guest.state.active && guest.state.sessions.some(s=>s.id===previousId)){
+    finishedSession=guest.state.sessions.find(s=>s.id===previousId);
+  }
   if(examEditor?.composing)examEditor.pending=true;
   else if(!practice?.composing)render();
 });
