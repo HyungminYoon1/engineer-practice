@@ -65,3 +65,30 @@ test('restore rejects excessive formatting and genuinely oversized data before r
     assert.throws(()=>store.restore(raw));assert.equal(storage.getItem(KEY),before);assert.deepEqual(store.state,snapshot);
   }
 });
+
+test('explicit retry saves a pending edit only over the same valid guest record',()=>{
+  const storage=memory(),store=createStore(storage);
+  const write=storage.setItem;
+  storage.setItem=()=>{throw new Error('quota');};
+  assert.equal(store.append(attempt()),false);
+  assert.equal(store.pending,true);
+  storage.setItem=write;
+  assert.equal(store.retry(),true);
+  assert.equal(store.pending,false);
+  assert.equal(createStore(storage).state.attempts.length,1);
+  storage.setItem=()=>{throw new Error('quota');};
+  assert.equal(store.append(attempt()),false);
+  storage.setItem=write;
+  const peer=createStore(storage);
+  assert.ok(peer.bookmark('C01.0'));
+  const raw=storage.getItem(KEY);
+  assert.equal(store.retry(),false);
+  assert.equal(storage.getItem(KEY),raw);
+  assert.equal(JSON.parse(store.export()).attempts.length,2);
+  assert.equal(store.pending,true);
+  storage.setItem(KEY,'invalid');
+  const blocked=createStore(storage);
+  blocked.append(attempt());
+  assert.equal(blocked.retry(),false);
+  assert.equal(storage.getItem(KEY),'invalid');
+});

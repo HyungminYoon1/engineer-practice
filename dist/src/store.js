@@ -38,20 +38,41 @@ export function parseBackup(raw){
   return next;
 }
 export function createStore(storage) {
-  let state=emptyState(),available=true,error='';
-  try{state=parseState(storage.getItem(KEY));}catch(e){available=false;error='기록을 읽지 못했습니다. 원본은 변경하지 않았습니다.';}
+  let state=emptyState(),available=true,error='',baseline,pending=false;
+  function readLatest(){
+    const raw=storage.getItem(KEY);
+    const parsed=parseState(raw);
+    baseline=raw;
+    return parsed;
+  }
+  try{state=readLatest();}catch(e){available=false;error='기록을 읽지 못했습니다. 원본은 변경하지 않았습니다.';}
   function persist(next,replace=false){
     validateState(next);let raw=JSON.stringify(next);
     while(raw.length>MAX_SIZE&&next.attempts.length){next.attempts.shift();raw=JSON.stringify(next);}
     while(raw.length>MAX_SIZE&&next.sessions.length){next.sessions.shift();raw=JSON.stringify(next);}
     if(raw.length>MAX_SIZE)throw new Error('저장할 기록이 너무 큽니다.');
-    state=next;
-    if(!available&&!replace){error='이번 기록은 화면에만 유지됩니다. 저장을 복구하려면 백업 복원 또는 기록 삭제를 사용하세요.';return false;}
-    try{storage.setItem(KEY,raw);if(storage.getItem(KEY)!==raw)throw new Error('write verification');available=true;error='';return true;}
+    if(!replace){
+      state=next;
+      pending=true;
+      if(!available)return false;
+    }
+    try{storage.setItem(KEY,raw);if(storage.getItem(KEY)!==raw)throw new Error('write verification');state=next;baseline=raw;pending=false;available=true;error='';return true;}
     catch(e){available=false;error='브라우저에 저장하지 못했습니다. 이번 기록은 화면에만 유지됩니다.';return false;}
   }
-  function mutate(update){let current=state;if(available)try{current=parseState(storage.getItem(KEY));}catch(e){available=false;error='기록이 변경되었거나 손상되어 덮어쓰지 않았습니다.';}const next=structuredClone(current);if(update(next)===false){state=current;return true;}return persist(next);}
+  function mutate(update){let current=state;if(available)try{current=readLatest();}catch(e){available=false;error='기록이 변경되었거나 손상되어 덮어쓰지 않았습니다.';}const next=structuredClone(current);if(update(next)===false){state=current;return true;}return persist(next);}
   return {
+    get pending(){return pending;},
+    get canRetry(){return pending&&baseline!==undefined;},
+    retry(){
+      if(!pending||baseline===undefined)return false;
+      try{
+        if(storage.getItem(KEY)!==baseline){
+          error='저장본이 바뀌어 덮어쓰지 않았습니다. 현재 답안을 백업한 뒤 최신 기록을 확인하세요.';
+          return false;
+        }
+      }catch{error='저장본을 확인하지 못했습니다. 현재 답안을 백업하세요.';return false;}
+      return persist(state,true);
+    },
     get state(){return state;},get available(){return available;},get error(){return error;},
     append(a){return mutate(s=>{if(!s.attempts.some(item=>item.id===a.id))s.attempts.push(a);s.attempts=s.attempts.slice(-MAX_ATTEMPTS);});},
     classify(id,cause){if(!CAUSES.includes(cause))throw new TypeError('Invalid cause');return mutate(s=>{const a=s.attempts.find(a=>a.id===id);if(a)a.cause=cause;});},
@@ -61,7 +82,7 @@ export function createStore(storage) {
     finish(summary,attempts){return mutate(s=>{if(s.sessions.some(item=>item.id===summary.id)||!s.active||s.active.id!==summary.id)return false;s.sessions=[...s.sessions,summary].slice(-20);s.attempts=[...s.attempts,...attempts].slice(-MAX_ATTEMPTS);s.active=null;});},
     export(){return JSON.stringify(state,null,2);},
     restore(raw){const next=parseBackup(raw);return persist(structuredClone(next),true);},
-    clear(){try{storage.removeItem(KEY);if(storage.getItem(KEY)!==null)throw new Error('delete verification');state=emptyState();available=true;error='';return true;}catch{error='기록을 삭제하지 못했습니다. 브라우저 저장 설정을 확인하세요.';return false;}},
-    refresh(){if(!available)return false;try{state=parseState(storage.getItem(KEY));error='';return true;}catch{available=false;error='변경된 기록을 읽지 못했습니다. 원본을 보존했습니다.';return false;}},
+    clear(){try{storage.removeItem(KEY);if(storage.getItem(KEY)!==null)throw new Error('delete verification');state=emptyState();baseline=null;pending=false;available=true;error='';return true;}catch{error='기록을 삭제하지 못했습니다. 브라우저 저장 설정을 확인하세요.';return false;}},
+    refresh(){if(!available)return false;try{state=readLatest();error='';return true;}catch{available=false;error='변경된 기록을 읽지 못했습니다. 원본을 보존했습니다.';return false;}},
   };
 }

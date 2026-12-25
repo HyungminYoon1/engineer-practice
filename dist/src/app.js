@@ -185,6 +185,25 @@ function renderActive(session){
   content.append(title);
   const card=el('section',{class:'panel question-card'},el('div',{class:'question-meta'},chip(q.group),el('span',{class:'mono'},`문항 ${session.index+1}`)),questionBody(q)),aside=el('aside',{class:'panel answer-panel'});
   const input=el('textarea',{id:'exam-answer',rows:5,maxlength:1200,value:session.answers[session.index],spellcheck:'false'}),saved=el('p',{class:'answer-help'},'답안은 입력할 때 자동 저장됩니다. 제출 전에는 채점하지 않습니다.');
+  const retry=button('다시 저장',()=>{
+    if(store!==guest || !guest.canRetry)return;
+    const ok=guest.retry();
+    showSaveState(ok);
+    if(ok)input.focus({preventScroll:true});
+  },'button subtle');
+  const backup=button('답안 포함 백업',downloadBackup,'button subtle');
+  saved.setAttribute('role','status');
+  function showSaveState(ok){
+    if(ok===false || !store.available){
+      saved.textContent='저장하지 못함 · 답안을 복사하거나 백업하세요. '+store.error;
+    }else if(ok){
+      saved.textContent=account.session?'기기에 저장 · 서버 동기화 상태는 상단에서 확인하세요.':'답안 저장됨';
+    }
+    retry.hidden=store!==guest||!guest.canRetry;
+    backup.hidden=store!==guest||!guest.pending;
+    if(ok!==undefined)saveNotice(ok);
+  }
+  showSaveState();
   const editor=examEditor={input,id:session.id,index:session.index,composing:false,pending:false};
   input.addEventListener('compositionstart',()=>{editor.composing=true;});
   input.addEventListener('compositionend',()=>{
@@ -192,9 +211,9 @@ function renderActive(session){
     if(editor.pending)setTimeout(()=>{if(editor===examEditor && !editor.composing)render();},0);
   });
   const editable=()=>{const current=store.state.active;if(!current||current.id!==session.id)return false;if(!canEditSession(current)){finishSession(true);return false;}return true;};
-  input.addEventListener('input',()=>{if(!editable())return;const current=store.state.active;const next=structuredClone(current);next.answers[session.index]=input.value;const ok=store.active(next);saved.textContent=ok?(account.session?'기기에 저장 · 서버 동기화 상태는 상단에서 확인하세요.':'답안 저장됨'):'저장하지 못함 · 입력한 답안을 복사하고 저장 상태를 확인하세요.';saveNotice(ok);updateMap();});
+  input.addEventListener('input',()=>{if(!editable())return;const current=store.state.active;const next=structuredClone(current);next.answers[session.index]=input.value;showSaveState(store.active(next));updateMap();});
   const map=el('div',{class:'exam-map'}),flag=el('input',{id:'exam-flag',type:'checkbox',checked:session.flagged.includes(session.index)});
-  flag.addEventListener('change',()=>{if(!editable())return;const next=structuredClone(store.state.active);next.flagged=flag.checked?[...new Set([...next.flagged,session.index])]:next.flagged.filter(n=>n!==session.index);saveNotice(store.active(next));updateMap();});
+  flag.addEventListener('change',()=>{if(!editable())return;const next=structuredClone(store.state.active);next.flagged=flag.checked?[...new Set([...next.flagged,session.index])]:next.flagged.filter(n=>n!==session.index);showSaveState(store.active(next));updateMap();});
   function move(index){
     if(!editable())return;
     const current=store.state.active;
@@ -212,7 +231,7 @@ function renderActive(session){
     const text=progress(current);
     if(counter.textContent!==text)counter.textContent=text;
     map.replaceChildren(...current.codes.map((code,i)=>button(String(i+1).padStart(2,'0'),()=>move(i),(current.answers[i].trim()?'answered ':'')+(current.flagged.includes(i)?'flagged ':'')+(i===current.index?'current':''),{'aria-label':`${i+1}번 문제${current.answers[i].trim()?', 답안 있음':''}${current.flagged.includes(i)?', 다시 볼 문제':''}`})));}
-  aside.append(el('label',{for:'exam-answer'},'답안 작성'),input,saved,el('label',{class:'flag-control',for:'exam-flag'},flag,'나중에 다시 보기'),el('h3',{class:'section-gap'},'문항 이동'),map,el('div',{class:'row'},button('← 이전',()=>move(session.index-1),'button subtle',{disabled:session.index===0}),button('다음 →',()=>move(session.index+1),'button subtle',{disabled:session.index===19})),el('div',{class:'exam-controls'},button('시험 제출',()=>finishSession()),button('문제지 인쇄',()=>printQuestions(session.codes,false),'link-button'),button('시험 중단',()=>{if(!editable()||!window.confirm('시험을 중단하고 작성한 답안을 버릴까요? 완료 기록은 남기지 않습니다.'))return;saveNotice(store.active(null));finishedSession=null;render();},'link-button')),el('p',{class:'small muted section-gap'},'파란 칸: 답안 있음 · 밑줄: 다시 볼 문제. 정답·힌트는 제출 후 확인합니다.'));
+  aside.append(el('label',{for:'exam-answer'},'답안 작성'),input,saved,retry,backup,el('label',{class:'flag-control',for:'exam-flag'},flag,'나중에 다시 보기'),el('h3',{class:'section-gap'},'문항 이동'),map,el('div',{class:'row'},button('← 이전',()=>move(session.index-1),'button subtle',{disabled:session.index===0}),button('다음 →',()=>move(session.index+1),'button subtle',{disabled:session.index===19})),el('div',{class:'exam-controls'},button('시험 제출',()=>finishSession()),button('문제지 인쇄',()=>printQuestions(session.codes,false),'link-button'),button('시험 중단',()=>{if(!editable()||!window.confirm('시험을 중단하고 작성한 답안을 버릴까요? 완료 기록은 남기지 않습니다.'))return;saveNotice(store.active(null));finishedSession=null;render();},'link-button')),el('p',{class:'small muted section-gap'},'파란 칸: 답안 있음 · 밑줄: 다시 볼 문제. 정답·힌트는 제출 후 확인합니다.'));
   content.append(el('div',{class:'question-layout'},card,aside));updateMap();
 }
 function renderResult(session){
@@ -289,7 +308,7 @@ window.addEventListener('storage',event=>{
 });
 window.addEventListener('online',()=>void account.session?.flush({pull:true,automatic:true}));
 window.addEventListener('beforeunload',event=>{
-  if(!practice || practice.graded || !practice.answer.trim())return;
+  if(!guest.pending && (!practice || practice.graded || !practice.answer.trim()))return;
   event.preventDefault();
   event.returnValue=true;
 });
