@@ -2,7 +2,50 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
+async function checkSettingsConflict(page, action) {
+  const key = "engineer-practice-v1";
+  const read = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+  await page.click("[data-route=exam]");
+  await page.getByRole("button", {name:"진단평가 시작"}).click();
+  await page.fill("#exam-answer", "첫 답안");
+  await page.click("[data-route=settings]");
+  const first = await read();
+  const trigger = () => action === "clear"
+    ? page.getByRole("button", {name:"이 앱 기록 삭제"}).click()
+    : page.locator("#backup-file").setInputFiles({
+        name:"exam.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(first))
+      });
+  await page.evaluate(k => {
+    window.confirm = () => {
+      const next = JSON.parse(localStorage.getItem(k));
+      next.active.answers[1] = "확인 중 작성";
+      localStorage.setItem(k, JSON.stringify(next));
+      return true;
+    };
+  }, key);
+  await trigger();
+  await page.waitForFunction(k => !JSON.parse(localStorage.getItem(k))?.active?.answers[1] ||
+    document.body.innerText.includes("기록이 바뀌어"), key);
+  assert.equal((await read())?.active?.answers[1], "확인 중 작성");
+  // A native prompt can defer the other tab's storage event until after the guard.
+  await page.evaluate(k => window.dispatchEvent(new StorageEvent("storage", {key:k})), key);
+  assert.match(await page.innerText("#storage-notice"), /기록이 바뀌어/);
+  await page.reload();
+  await page.click("[data-route=settings]");
+  assert.equal((await read()).active.answers[1], "확인 중 작성");
+  await page.evaluate(() => { window.confirm = () => true; });
+  await trigger();
+  await page.waitForFunction(k => !JSON.parse(localStorage.getItem(k))?.active?.answers[1], key);
+  assert.deepEqual(await read(), action === "clear" ? null : first);
+}
+
 export const checks = {
+  async L01(page) {
+    await checkSettingsConflict(page, "clear");
+  },
+  async L02(page) {
+    await checkSettingsConflict(page, "restore");
+  },
   async K01(page) {
     await page.click("[data-route=exam]");
     await page.getByRole("button", {name:"진단평가 시작"}).click();

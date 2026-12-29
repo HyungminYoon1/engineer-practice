@@ -317,17 +317,36 @@ function renderResult(session){
     detail.addEventListener('toggle',()=>{if(!detail.open||detail.dataset.loaded)return;detail.dataset.loaded='true';detail.append(questionBody(q,{showTitle:true}),el('p',{class:'small muted'},'작성한 답안'),el('pre',{class:'expected-answer'},item.answer||'미응답'),el('p',{class:'small muted'},'정답'),el('pre',{class:'expected-answer'},q.expected),el('p',{},q.explanation),traceView(q),relatedConcepts(q.conceptIds,openConcept),button('이 문제 다시 풀기',()=>openQuestion(q.code),'link-button'));});content.append(detail);
   }
 }
+const recordConflict='확인 중 기록이 바뀌어 작업을 취소했습니다. 최신 기록을 확인한 뒤 다시 시도하세요.';
+// Give storage events queued behind a native dialog a chance to arrive.
+async function confirmRecordChange(owner,message){
+  if(store!==owner)return false;
+  let before;
+  try{if(owner===guest)before=storage.getItem(KEY);}
+  catch{notice('기기 기록을 확인하지 못해 작업을 취소했습니다. 현재 기록을 백업하세요.');return false;}
+  if(!window.confirm(message))return false;
+  if(owner!==guest)return store===owner;
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if(store!==owner)return false;
+  try{
+    if(storage.getItem(KEY)===before)return true;
+  }catch{notice('기기 기록을 확인하지 못해 작업을 취소했습니다. 현재 기록을 백업하세요.');return false;}
+  guest.refresh();
+  render();
+  notice(recordConflict);
+  return false;
+}
 function renderSettings(){
   content.append(heading('학습 기록 · 설정',account.session?'정보처리기사 계정 기록입니다. 초기화해도 인터넷보안 기록과 계정은 유지됩니다.':!store.available?'현재 기록은 화면에만 유지됩니다. 창을 닫기 전에 백업을 내려받으세요.':'비로그인 기록은 이 브라우저에 저장됩니다. 선택적 WEB LAB 로그인·동기화와 파일 백업을 이용할 수 있습니다.'));
   content.append(el('div',{class:'profile-box'},el('strong',{},'2026 대비'),el('p',{},'자체 제작 문제입니다. 2027~2029 출제기준 반영은 준비 중입니다.')));
   const settings=el('section',{class:'panel'},el('h2',{},'학습 계획'),chooseSelect('study-minutes','하루 학습 시간',[['15','15분'],['30','30분'],['60','60분']],store.state.settings.minutes,value=>saveNotice(store.settings({minutes:Number(value)}))));
   const examDate=el('input',{id:'exam-date',type:'date',min:'2000-01-01',max:'2099-12-31',value:store.state.settings.examDate,onChange:event=>{if(!event.target.checkValidity()){event.target.value=store.state.settings.examDate;notice('시험 예정일은 2000년부터 2099년까지 입력하세요.');return;}saveNotice(store.settings({examDate:event.target.value}));}});settings.append(el('div',{class:'field'},el('label',{for:'exam-date'},'시험 예정일 (선택)'),examDate),el('p',{class:'muted small'},'학습 시간은 오늘 계획의 길이를 선택하는 설정입니다. 복습 주기는 풀이 결과와 경과 시간을 기준으로 정합니다.'));
   const file=el('input',{id:'backup-file',type:'file',accept:'.json,application/json',class:'file-input'}),backup=el('section',{class:'panel'},el('h2',{},'기록 백업'),el('p',{},`최근 ${store.state.attempts.length}개 풀이, ${store.state.bookmarks.length}개 표시 문제, ${store.state.sessions.length}개 시험 기록.`),button('백업 내려받기',()=>downloadBackup(),'button subtle'),el('label',{for:'backup-file',class:'section-gap'},'백업 파일 복원'),file);
-  file.addEventListener('change',async()=>{const targetStore=store,picked=file.files?.[0];if(!picked)return;try{if(picked.size>MAX_BACKUP_SIZE)throw new Error('백업 파일이 너무 큽니다.');const bytes=await picked.arrayBuffer();if(store!==targetStore||!file.isConnected||file.files?.[0]!==picked)return;const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);parseBackup(raw);if(!window.confirm('이 앱의 현재 기록을 백업 파일의 기록으로 바꿀까요? 다른 앱의 기록은 변경하지 않습니다.'))return;const ok=store.restore(raw);
+  file.addEventListener('change',async()=>{const targetStore=store,picked=file.files?.[0];if(!picked)return;try{if(picked.size>MAX_BACKUP_SIZE)throw new Error('백업 파일이 너무 큽니다.');const bytes=await picked.arrayBuffer();if(store!==targetStore||!file.isConnected||file.files?.[0]!==picked)return;const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);parseBackup(raw);if(!await confirmRecordChange(targetStore,'이 앱의 현재 기록을 백업 파일의 기록으로 바꿀까요? 다른 앱의 기록은 변경하지 않습니다.')||store!==targetStore||!file.isConnected||file.files?.[0]!==picked)return;const ok=targetStore.restore(raw);
     saveNotice(ok);
     if(!ok){notice('백업을 복원하지 못했습니다. 작성 중인 답안과 기존 기록을 유지했습니다. 저장 공간과 브라우저 설정을 확인하세요.');return;}
     finishedSession=null;practice=null;examPosition=null;render();tick();}catch{if(file.isConnected&&file.files?.[0]===picked)notice('백업 형식이나 저장 상태를 확인하세요. 올바르지 않은 파일은 복원하지 않았습니다.');}finally{if(file.files?.[0]===picked)file.value='';}});
-  backup.append(el('hr',{class:'divider'}),button('이 앱 기록 삭제',async()=>{if(!window.confirm('정보처리기사 실기 학습실의 풀이·시험·설정 기록을 모두 삭제할까요? 다른 앱의 데이터는 삭제하지 않습니다.'))return;const targetStore=store;const ok=await targetStore.clear();if(store!==targetStore)return;if(ok){finishedSession=null;practice=null;}saveNotice(ok);render();},'button danger'));
+  backup.append(el('hr',{class:'divider'}),button('이 앱 기록 삭제',async()=>{const targetStore=store;if(!await confirmRecordChange(targetStore,'정보처리기사 실기 학습실의 풀이·시험·설정 기록을 모두 삭제할까요? 다른 앱의 데이터는 삭제하지 않습니다.')||store!==targetStore)return;const ok=await targetStore.clear();if(store!==targetStore)return;if(ok){finishedSession=null;practice=null;}saveNotice(ok);render();},'button danger'));
   content.append(el('div',{class:'settings-grid'},settings,backup),el('p',{class:'settings-note'},'풀이 최대 2048개·표시 문제 128개·완료 시험 20개를 보관합니다. 기록 개수 또는 전체 1,048,576자 한도를 넘으면 오래된 풀이부터 제외하며 진행 중 답안은 유지합니다. 동시 탭의 저장은 충돌할 수 있습니다. 같은 GitHub Pages 출처의 다른 앱도 브라우저 저장 공간에 접근할 수 있으므로 공용 기기에서는 사용 후 기록을 삭제하세요. 저장 실패나 손상은 안내하고 원본을 임의로 덮어쓰지 않습니다.'));
   content.append(el('section',{class:'panel section-gap'},el('h3',{},'시험 안내와 제작 범위'),el('p',{class:'small muted'},'공식 실기는 필답형 150분이며 합격기준은 60/100입니다. 이 앱의 문제는 자체 제작 학습 자료이고 영역별 출제 비율·공식 채점표·합격확률을 예측하지 않습니다. 코드·SQL 변형은 배포 전 실제 실행 결과를 검사합니다. 브라우저 안에서는 임의의 사용자 코드를 실행하거나 AI에 답안을 보내지 않습니다.'),referenceLink('exam')));
   if(store.state.sessions.length)content.append(el('h2',{class:'section-gap'},'완료한 시험'),sessionRows());
@@ -386,7 +405,11 @@ window.addEventListener('storage',event=>{
     finishedSession=guest.state.sessions.find(s=>s.id===previousId);
   }
   if(examEditor?.composing)examEditor.pending=true;
-  else if(!practice?.composing)render();
+  else if(!practice?.composing){
+    const keepNotice=route==='settings'&&$('storage-notice').textContent===recordConflict;
+    render();
+    if(keepNotice&&!store.error)notice(recordConflict);
+  }
 });
 window.addEventListener('online',()=>void account.session?.flush({pull:true,automatic:true}));
 window.addEventListener('beforeunload',event=>{
