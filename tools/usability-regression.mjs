@@ -24,6 +24,10 @@ export const checks = {
     });
     const submit = page.getByRole("button", {name:"시험 제출"});
     await submit.click();
+    // The browser gets a task to refresh its storage cache after the first prompt.
+    // Wait for either the updated prompt or an erroneous early submission.
+    await page.waitForFunction(() =>
+      window.submissionPrompts.length > 1 || !!document.querySelector(".exam-result-score"));
     const questions = await page.evaluate(() => window.submissionPrompts);
     assert.equal(questions.length, 2, "Reconfirm the updated answer count");
     assert.match(questions[1], /18문항/);
