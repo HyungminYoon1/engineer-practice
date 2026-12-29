@@ -79,7 +79,15 @@ export function createStore(storage) {
     bookmark(code){if(!getQuestion(code))throw new TypeError('Invalid code');return mutate(s=>{s.bookmarks=s.bookmarks.includes(code)?s.bookmarks.filter(c=>c!==code):[...s.bookmarks,code].slice(-128);});},
     settings(values){return mutate(s=>{s.settings={...s.settings,...values};});},
     active(session){return mutate(s=>{s.active=session;});},
-    finish(summary,attempts){return mutate(s=>{if(s.sessions.some(item=>item.id===summary.id)||!s.active||s.active.id!==summary.id)return false;s.sessions=[...s.sessions,summary].slice(-20);s.attempts=[...s.attempts,...attempts].slice(-MAX_ATTEMPTS);s.active=null;});},
+    finish(summary,attempts){
+      return mutate(s=>{
+        if(s.sessions.some(item=>item.id===summary.id)||!s.active||s.active.id!==summary.id)return false;
+        if(s.active.answers.some((a,i)=>a!==summary.answers[i]||s.active.codes[i]!==summary.codes[i]))return false;
+        s.sessions=[...s.sessions,summary].slice(-20);
+        s.attempts=[...s.attempts,...attempts].slice(-MAX_ATTEMPTS);
+        s.active=null;
+      });
+    },
     export(){return JSON.stringify(state,null,2);},
     restore(raw){const next=parseBackup(raw);return persist(structuredClone(next),true);},
     clear(){try{storage.removeItem(KEY);if(storage.getItem(KEY)!==null)throw new Error('delete verification');state=emptyState();baseline=null;pending=false;available=true;error='';return true;}catch{error='기록을 삭제하지 못했습니다. 브라우저 저장 설정을 확인하세요.';return false;}},

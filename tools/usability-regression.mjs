@@ -3,6 +3,40 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 export const checks = {
+  async J01(page) {
+    await page.click("[data-route=exam]");
+    await page.getByRole("button", {name:"진단평가 시작"}).click();
+    await page.fill("#exam-answer", "첫 답안");
+    // A second tab saves a correct response while the native prompt blocks the first tab.
+    const answer = await page.evaluate(async () => {
+      const key = "engineer-practice-v1";
+      const latest = JSON.parse(localStorage.getItem(key));
+      const question = (await import("./src/questions.js")).getQuestion(latest.active.codes[1]);
+      const value = String(question.expected);
+      latest.active.answers[1] = value;
+      window.submissionPrompts = [];
+      window.confirm = message => {
+        window.submissionPrompts.push(message);
+        if (window.submissionPrompts.length === 1) localStorage.setItem(key, JSON.stringify(latest));
+        return window.submissionPrompts.length !== 2;
+      };
+      return value;
+    });
+    const submit = page.getByRole("button", {name:"시험 제출"});
+    await submit.click();
+    const questions = await page.evaluate(() => window.submissionPrompts);
+    assert.equal(questions.length, 2, "Reconfirm the updated answer count");
+    assert.match(questions[1], /18문항/);
+    assert.ok(await submit.isVisible());
+    await submit.click();
+    assert.equal(await page.innerText(".exam-result-score"), "5");
+    await page.reload();
+    await page.getByRole("button", {name:"결과 보기"}).click();
+    const row = page.locator(".result-item").nth(1);
+    await row.locator("summary").click();
+    assert.equal((await row.locator(".expected-answer").first().textContent()).trim(), answer.trim());
+    assert.equal(await page.locator(".result-item").count(), 20);
+  },
   async H03(page) {
     const route = name => page.click('[data-route="' + name + '"]');
     const draft = page.locator("#practice-answer");

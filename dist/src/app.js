@@ -161,17 +161,51 @@ function startSession(mode){
   const saved=store.active(session);saveNotice(saved);if(!saved&&account.session)return;finishedSession=null;$('print-area').replaceChildren();go('exam');tick();
 }
 const answeredCount=session=>session.answers.filter(a=>a.trim()).length;
-function finishSession(automatic=false){
-  const current=store.state.active;if(!current)return;
-  if(!automatic){
-    const remaining=current.codes.length-answeredCount(current);
-    const notice=remaining?'미응답 '+remaining+'문항도 채점에 포함됩니다.':'모든 문항에 답안을 작성했습니다.';
-    if(!window.confirm('시험을 제출할까요? '+notice))return;
+let submitting=false;
+async function finishSession(automatic=false){
+  if(submitting)return;
+  submitting=true;
+  try { await submitLatest(automatic); }
+  finally { submitting=false; }
+}
+async function submitLatest(automatic){
+  let current=store.state.active;
+  if(!current)return;
+  let changed=false;
+  for(;;){
+    if(!automatic){
+      const remaining=current.codes.length-answeredCount(current);
+      const notice=remaining?'미응답 '+remaining+'문항도 채점에 포함됩니다.':'모든 문항에 답안을 작성했습니다.';
+      const prefix=changed?'다른 탭에서 답안이 바뀌었습니다. 최신 답안으로 제출할까요? ':'시험을 제출할까요? ';
+      if(!window.confirm(prefix+notice)){if(changed)render();return;}
+    }
+    // Chromium can still return the pre-dialog localStorage cache in this task.
+    if(!automatic && store===guest){
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(store!==guest)return;
+    }
+    if(store!==guest || !guest.available || !guest.refresh())break;
+    const latest=guest.state.active;
+    if(!latest || latest.id!==current.id){
+      finishedSession=guest.state.sessions.find(item=>item.id===current.id)??null;
+      render();
+      return;
+    }
+    changed=latest.answers.some((a,i)=>a!==current.answers[i] || latest.codes[i]!==current.codes[i]);
+    current=latest;
+    if(!changed || automatic)break;
+    automatic=current.mode==='mock' && remainingSeconds(current)===0;
   }
   const scored=scoreSession(current),endedAt=new Date().toISOString(),seconds=Math.min(86400,Math.max(0,Math.floor((Date.now()-Date.parse(current.startedAt))/1000)));
   const summary={id:current.id,mode:current.mode,endedAt,codes:[...current.codes],answers:[...current.answers],score:scored.score,seconds};
   const attempts=scored.items.map(item=>({id:crypto.randomUUID(),code:item.code,answer:item.answer,correct:item.correct,hinted:false,confidence:'unsure',elapsed:0,at:endedAt,cause:'none'}));
-  const saved=store.finish(summary,attempts);saveNotice(saved);if(!saved&&account.session)return;finishedSession=store.state.sessions.find(s=>s.id===summary.id)??null;route='exam';render();
+  const saved=store.finish(summary,attempts);saveNotice(saved);if(!saved&&account.session)return;
+  if(store===guest && guest.state.active){
+    notice('답안이 바뀌어 제출을 중단했습니다. 최신 답안을 확인하세요.');
+    render();
+    return;
+  }
+  finishedSession=store.state.sessions.find(s=>s.id===summary.id)??null;route='exam';render();
 }
 function renderExam(){
   const active=store.state.active;
