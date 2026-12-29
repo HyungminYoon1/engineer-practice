@@ -78,6 +78,8 @@ export function createStore(storage) {
     classify(id,cause){if(!CAUSES.includes(cause))throw new TypeError('Invalid cause');return mutate(s=>{const a=s.attempts.find(a=>a.id===id);if(a)a.cause=cause;});},
     bookmark(code){if(!getQuestion(code))throw new TypeError('Invalid code');return mutate(s=>{s.bookmarks=s.bookmarks.includes(code)?s.bookmarks.filter(c=>c!==code):[...s.bookmarks,code].slice(-128);});},
     settings(values){return mutate(s=>{s.settings={...s.settings,...values};});},
+    // Start only if the latest persisted record still has an empty exam slot.
+    begin(session){return mutate(s=>{if(s.active)return false;s.active=session;});},
     active(session){return mutate(s=>{s.active=session;});},
     discard(expected){
       let changed=false;

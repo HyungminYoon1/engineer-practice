@@ -40,6 +40,52 @@ async function checkSettingsConflict(page, action) {
 }
 
 export const checks = {
+  async R07(page) {
+    await page.click("[data-route=practice]");
+    await page.fill("#practice-answer", "임시 답안");
+    await page.click("[data-route=concepts]");
+    const entries = page.locator(".concept-layout > :first-child button");
+    await entries.nth(5).click();
+    const item = await page.innerText(".concept-layout .selected");
+    const start = page.getByRole("button", {name:"이 개념 문제 풀기"});
+    const prompts = [];
+    page.removeAllListeners("dialog");
+    page.on("dialog", d => { prompts.push(d.message()); return prompts.length === 1 ? d.dismiss() : d.accept(); });
+    await start.click();
+    assert.equal(prompts.length, 1);
+    assert.equal(await page.getAttribute("[data-route][aria-current=page]", "data-route"), "concepts");
+    assert.equal(await page.innerText(".concept-layout .selected"), item);
+    assert.equal(await start.evaluate(el => el === document.activeElement), true);
+    await page.click("[data-route=practice]");
+    assert.equal(await page.inputValue("#practice-answer"), "임시 답안");
+    await page.click("[data-route=concepts]");
+    await start.click();
+    assert.equal(await page.inputValue("#practice-answer"), "");
+  },
+  async R01(page) {
+    const key = "engineer-practice-v1";
+    const button = name => page.getByRole("button", { name, exact:true });
+    await page.click("[data-route=exam]");
+    await button("진단평가 시작").click();
+    await page.fill("#exam-answer", "다른 탭의 진단 답안");
+    const record = await page.evaluate(k => localStorage.getItem(k), key);
+    await page.evaluate(() => { window.confirm = () => true; });
+    await button("시험 중단").click();
+    await button("모의시험 시작").waitFor();
+    await page.evaluate(([k, value]) => {
+      window.confirm = () => {
+        // Storage changes can be deferred until the prompt has closed.
+        setTimeout(() => localStorage.setItem(k, value), 0);
+        return true;
+      };
+    }, [key, record]);
+    await button("모의시험 시작").click();
+    await page.waitForFunction(k => JSON.parse(localStorage.getItem(k))?.active?.answers[0], key);
+    assert.equal(await page.inputValue("#exam-answer"), "다른 탭의 진단 답안");
+    await page.reload();
+    await page.click("[data-route=exam]");
+    assert.equal(await page.inputValue("#exam-answer"), "다른 탭의 진단 답안");
+  },
   async L01(page) {
     await checkSettingsConflict(page, "clear");
   },

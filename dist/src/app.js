@@ -41,10 +41,14 @@ function go(next, fromHistory=false) {
 }
 function openConcept(id){if(!getConcept(id))return;selectedConcept=id;conceptQuery='';conceptGroup='all';go('concepts');}
 const leaveDraft=()=>!practice||practice.graded||!practice.answer.trim()||window.confirm('작성 중인 답안을 버리고 문제를 바꿀까요?');
-function openQuestion(code,concept=null){
+function openQuestion(code,concept=null,opener=null){
   if(!getQuestion(code))return;
   const resume=practice?.code===code&&!practice.graded;
-  if(!resume&&leaveDraft()){
+  if(!resume&&!leaveDraft()){
+    opener?.focus({preventScroll:true});
+    return;
+  }
+  if(!resume){
     practiceCode=code;practice=null;filters={group:'all',language:'all',difficulty:'all',concept};
   }
   go('practice');
@@ -90,7 +94,7 @@ function renderConcepts(){
       event.currentTarget.classList.add('selected');
       updateArticle();
     },c.id===selectedConcept?'selected':'')));if(!entries.length)list.append(el('p',{class:'muted small'},'조건에 맞는 개념이 없습니다.'));if(entries.length)updateArticle();}
-  function updateArticle(){const c=getConcept(selectedConcept),status=conceptStatus(c.id,store.state.attempts);article.replaceChildren(el('div',{class:'row spread'},chip(c.group),el('span',{class:'status-chip'},status.label)),el('h2',{class:'section-gap'},c.title),el('p',{class:'concept-rule'},c.rule),el('div',{class:'example-block'},el('h3',{},'작은 예시'),el('p',{},c.example)),el('h3',{},'구별할 지점'),el('p',{},c.pitfall));if(c.prerequisites.length)article.append(el('h3',{class:'section-gap'},'먼저 익힐 개념'),relatedConcepts(c.prerequisites,id=>{selectedConcept=id;conceptQuery='';conceptGroup='all';search.value='';$('concept-group').value='all';updateList();}));article.append(el('div',{class:'row section-gap'},button('이 개념 문제 풀기',()=>openQuestion(preferredPractice(c.id),c.id))),referenceLink(c.reference));}
+  function updateArticle(){const c=getConcept(selectedConcept),status=conceptStatus(c.id,store.state.attempts);article.replaceChildren(el('div',{class:'row spread'},chip(c.group),el('span',{class:'status-chip'},status.label)),el('h2',{class:'section-gap'},c.title),el('p',{class:'concept-rule'},c.rule),el('div',{class:'example-block'},el('h3',{},'작은 예시'),el('p',{},c.example)),el('h3',{},'구별할 지점'),el('p',{},c.pitfall));if(c.prerequisites.length)article.append(el('h3',{class:'section-gap'},'먼저 익힐 개념'),relatedConcepts(c.prerequisites,id=>{selectedConcept=id;conceptQuery='';conceptGroup='all';search.value='';$('concept-group').value='all';updateList();}));article.append(el('div',{class:'row section-gap'},button('이 개념 문제 풀기',event=>openQuestion(preferredPractice(c.id),c.id,event.currentTarget))),referenceLink(c.reference));}
   updateList();updateArticle();
 }
 function renderPractice(){
@@ -154,11 +158,25 @@ function renderScope(){
   content.append(el('div',{class:'scope-grid'},coverageTopics.map((topic,i)=>{const n=topicInventory(topic);return el('article',{class:'panel'},el('div',{class:'row spread'},el('span',{class:'eyebrow'},String(i+1).padStart(2,'0')),el('span',{class:'status-chip'},topic.status)),el('h2',{},topic.name),el('p',{class:'small muted'},`연결 개념 ${n.concepts}개 · 응용 ${n.families}유형`),el('h3',{},'지금 연습할 내용'),el('p',{class:'small'},topic.provided),el('div',{class:'concept-links'},topic.practiceFamilies.map(id=>button(getQuestion(id+'.0').title,()=>openQuestion(id+'.0'),'button subtle'))),el('details',{class:'section-gap'},el('summary',{},'연결 개념 모두 보기'),relatedConcepts(topic.concepts,openConcept)),el('div',{class:'coverage-gap'},el('h3',{},'확장해서 연습할 조건'),el('p',{},topic.gap)),el('p',{class:'small'},topic.next));})));
   content.append(el('section',{class:'panel section-gap'},el('h2',{},'시험 준비에 활용하는 방법'),el('ol',{},el('li',{},'개념을 익힌 뒤 이 앱의 문제를 답안과 근거까지 직접 작성합니다.'),el('li',{},'연결된 개념을 하루 이상 지난 뒤 힌트 없이 다시 풀어봅니다.'),el('li',{},'위의 확장 조건은 2026 기준에 맞는 교재와 공개 자료의 다른 문제로 추가 연습합니다.'),el('li',{},'앱에서 보지 않은 구조의 문제를 제한 시간 안에 풀고 오답 원인을 확인합니다.')),referenceLink('exam')));
 }
-function startSession(mode){
+async function startSession(mode){
+  const owner=store;
   if(store.state.active){go('exam');return;}
   if(mode==='mock'&&!window.confirm('20문항 모의시험을 시작할까요? 제한 시간은 150분이며, 다른 화면으로 이동해도 시간이 계속 흐릅니다.'))return;
+  if(mode==='mock'){
+    // A native prompt can hold back another tab's storage changes.
+    await new Promise(resolve=>setTimeout(resolve,0));
+    if(store!==owner||submitting)return;
+    if(owner.state.active){go('exam');notice('다른 탭에서 시작한 시험을 이어갑니다.');return;}
+  }
   const now=Date.now(),session={id:crypto.randomUUID(),mode,startedAt:new Date(now).toISOString(),deadline:mode==='mock'?now+9000000:null,codes:sessionCodes(mode,entropy()),answers:Array(20).fill(''),flagged:[],index:0};
-  const saved=store.active(session);saveNotice(saved);if(!saved&&account.session)return;finishedSession=null;$('print-area').replaceChildren();go('exam');tick();
+  const saved=owner===guest?guest.begin(session):owner.active(session);
+  saveNotice(saved);
+  if(!saved&&account.session)return;
+  finishedSession=null;
+  $('print-area').replaceChildren();
+  go('exam');
+  if(owner.state.active?.id!==session.id)notice('다른 탭에서 시작한 시험을 이어갑니다.');
+  tick();
 }
 const answeredCount=session=>session.answers.filter(a=>a.trim()).length;
 let submitting=false;
