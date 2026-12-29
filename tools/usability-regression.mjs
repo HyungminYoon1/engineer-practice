@@ -3,6 +3,43 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 export const checks = {
+  async K01(page) {
+    await page.click("[data-route=exam]");
+    await page.getByRole("button", {name:"진단평가 시작"}).click();
+    await page.fill("#exam-answer", "첫 답안");
+    const stop = page.getByRole("button", {name:"시험 중단"});
+    const read = () => page.evaluate(() => JSON.parse(localStorage.getItem("engineer-practice-v1")).active);
+    const first = await read();
+    await page.evaluate(() => {
+      window.confirm = () => {
+        const key = "engineer-practice-v1", state = JSON.parse(localStorage.getItem(key));
+        state.active.id = crypto.randomUUID();
+        state.active.answers[1] = "새 시험의 답안";
+        localStorage.setItem(key, JSON.stringify(state));
+        return true;
+      };
+    });
+    await stop.click();
+    await page.waitForFunction(id => !document.querySelector("#exam-answer") ||
+      !!document.querySelector('button[aria-label^="2번 문제, 답안 있음"]'), first.id);
+    assert.equal((await read())?.answers[1], "새 시험의 답안");
+    assert.notEqual((await read()).id, first.id);
+    await page.evaluate(() => {
+      window.confirm = () => {
+        const key = "engineer-practice-v1", state = JSON.parse(localStorage.getItem(key));
+        state.active.answers[2] = "추가 답안";
+        localStorage.setItem(key, JSON.stringify(state));
+        return true;
+      };
+    });
+    await stop.click();
+    await page.locator('button[aria-label^="3번 문제, 답안 있음"]').waitFor();
+    assert.equal((await read()).answers[2], "추가 답안");
+    await page.evaluate(() => { window.confirm = () => true; });
+    await stop.click();
+    await stop.waitFor({state:"detached"});
+    assert.equal(await read(), null);
+  },
   async J01(page) {
     await page.click("[data-route=exam]");
     await page.getByRole("button", {name:"진단평가 시작"}).click();

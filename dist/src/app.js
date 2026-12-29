@@ -257,6 +257,30 @@ function renderActive(session){
     if(editor.pending)setTimeout(()=>{if(editor===examEditor && !editor.composing)render();},0);
   });
   const editable=()=>{const current=store.state.active;if(!current||current.id!==session.id)return false;if(!canEditSession(current)){finishSession(true);return false;}return true;};
+  async function stopExam(){
+    if(submitting||!editable())return;
+    const owner=store,expected=structuredClone(owner.state.active);
+    if(!window.confirm('시험을 중단하고 작성한 답안을 버릴까요? 완료 기록은 남기지 않습니다.'))return;
+    if(owner===guest){
+      // Let cross-tab storage changes reach this page after the native prompt.
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(store!==owner||submitting)return;
+      if(!canEditSession(expected)){finishSession(true);return;}
+      const {changed,saved}=guest.discard(expected);
+      if(changed){
+        finishedSession=guest.state.sessions.find(s=>s.id===expected.id)??null;
+        render();
+        notice('다른 탭에서 시험 기록이 바뀌어 중단하지 않았습니다. 최신 답안과 제출 결과를 확인하세요.');
+        return;
+      }
+      saveNotice(saved);
+    }else{
+      if(store!==owner||!editable())return;
+      saveNotice(owner.active(null));
+    }
+    finishedSession=null;
+    render();
+  }
   input.addEventListener('input',()=>{if(!editable())return;const current=store.state.active;const next=structuredClone(current);next.answers[session.index]=input.value;showSaveState(store.active(next));updateMap();});
   const map=el('div',{class:'exam-map'}),flag=el('input',{id:'exam-flag',type:'checkbox',checked:session.flagged.includes(session.index)});
   flag.addEventListener('change',()=>{if(!editable())return;const next=structuredClone(store.state.active);next.flagged=flag.checked?[...new Set([...next.flagged,session.index])]:next.flagged.filter(n=>n!==session.index);showSaveState(store.active(next));updateMap();});
@@ -279,7 +303,7 @@ function renderActive(session){
     const text=progress({...current,index:session.index});
     if(counter.textContent!==text)counter.textContent=text;
     map.replaceChildren(...current.codes.map((code,i)=>button(String(i+1).padStart(2,'0'),()=>move(i),(current.answers[i].trim()?'answered ':'')+(current.flagged.includes(i)?'flagged ':'')+(i===session.index?'current':''),{'aria-label':`${i+1}번 문제${current.answers[i].trim()?', 답안 있음':''}${current.flagged.includes(i)?', 다시 볼 문제':''}`})));}
-  aside.append(el('label',{for:'exam-answer'},'답안 작성'),input,saved,retry,backup,el('label',{class:'flag-control',for:'exam-flag'},flag,'나중에 다시 보기'),el('h3',{class:'section-gap'},'문항 이동'),map,el('div',{class:'row'},button('← 이전',()=>move(session.index-1),'button subtle',{disabled:session.index===0}),button('다음 →',()=>move(session.index+1),'button subtle',{disabled:session.index===19})),el('div',{class:'exam-controls'},button('시험 제출',()=>finishSession()),button('문제지 인쇄',()=>printQuestions(session.codes,false),'link-button'),button('시험 중단',()=>{if(!editable()||!window.confirm('시험을 중단하고 작성한 답안을 버릴까요? 완료 기록은 남기지 않습니다.'))return;saveNotice(store.active(null));finishedSession=null;render();},'link-button')),el('p',{class:'small muted section-gap'},'파란 칸: 답안 있음 · 밑줄: 다시 볼 문제. 정답·힌트는 제출 후 확인합니다.'));
+  aside.append(el('label',{for:'exam-answer'},'답안 작성'),input,saved,retry,backup,el('label',{class:'flag-control',for:'exam-flag'},flag,'나중에 다시 보기'),el('h3',{class:'section-gap'},'문항 이동'),map,el('div',{class:'row'},button('← 이전',()=>move(session.index-1),'button subtle',{disabled:session.index===0}),button('다음 →',()=>move(session.index+1),'button subtle',{disabled:session.index===19})),el('div',{class:'exam-controls'},button('시험 제출',()=>finishSession()),button('문제지 인쇄',()=>printQuestions(session.codes,false),'link-button'),button('시험 중단',stopExam,'link-button')),el('p',{class:'small muted section-gap'},'파란 칸: 답안 있음 · 밑줄: 다시 볼 문제. 정답·힌트는 제출 후 확인합니다.'));
   content.append(el('div',{class:'question-layout'},card,aside));updateMap();
 }
 function renderResult(session){
