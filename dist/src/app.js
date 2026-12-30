@@ -166,6 +166,30 @@ function renderScope(){
   content.append(el('div',{class:'scope-grid'},coverageTopics.map((topic,i)=>{const n=topicInventory(topic);return el('article',{class:'panel'},el('div',{class:'row spread'},el('span',{class:'eyebrow'},String(i+1).padStart(2,'0')),el('span',{class:'status-chip'},topic.status)),el('h2',{},topic.name),el('p',{class:'small muted'},`연결 개념 ${n.concepts}개 · 응용 ${n.families}유형`),el('h3',{},'지금 연습할 내용'),el('p',{class:'small'},topic.provided),el('div',{class:'concept-links'},topic.practiceFamilies.map(id=>button(getQuestion(id+'.0').title,()=>openQuestion(id+'.0'),'button subtle'))),el('details',{class:'section-gap'},el('summary',{},'연결 개념 모두 보기'),relatedConcepts(topic.concepts,openConcept)),el('div',{class:'coverage-gap'},el('h3',{},'확장해서 연습할 조건'),el('p',{},topic.gap)),el('p',{class:'small'},topic.next));})));
   content.append(el('section',{class:'panel section-gap'},el('h2',{},'시험 준비에 활용하는 방법'),el('ol',{},el('li',{},'개념을 익힌 뒤 이 앱의 문제를 답안과 근거까지 직접 작성합니다.'),el('li',{},'연결된 개념을 하루 이상 지난 뒤 힌트 없이 다시 풀어봅니다.'),el('li',{},'위의 확장 조건은 2026 기준에 맞는 교재와 공개 자료의 다른 문제로 추가 연습합니다.'),el('li',{},'앱에서 보지 않은 구조의 문제를 제한 시간 안에 풀고 오답 원인을 확인합니다.')),referenceLink('exam')));
 }
+// Guest tabs share one record. Keep the lock only while reading, merging and writing.
+let examEdits=Promise.resolve(),queuedEdits=0,refreshAfterEdits=false;
+function withExamLock(action){
+  if (!navigator.locks?.request) return action();
+  return navigator.locks.request(KEY, async () => {
+    const result = action();
+    // Let the browser publish this task's localStorage writes before the next tab reads.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return result;
+  });
+}
+function queueExamEdit(edit){
+  queuedEdits++;
+  examEdits=examEdits.then(edit).catch(()=>{
+    notice('기록에 접근하지 못했습니다. 작성한 답안을 복사한 뒤 다시 시도하세요.');
+  }).finally(()=>{
+    queuedEdits--;
+    if(!queuedEdits && refreshAfterEdits){
+      refreshAfterEdits=false;
+      if(store===guest)refreshGuest();
+    }
+  });
+  return examEdits;
+}
 async function startSession(mode){
   const owner=store;
   if(store.state.active){go('exam');return;}
@@ -177,7 +201,8 @@ async function startSession(mode){
     if(owner.state.active){go('exam');notice('다른 탭에서 시작한 시험을 이어갑니다.');return;}
   }
   const now=Date.now(),session={id:crypto.randomUUID(),mode,startedAt:new Date(now).toISOString(),deadline:mode==='mock'?now+9000000:null,codes:sessionCodes(mode,entropy()),answers:Array(20).fill(''),flagged:[],index:0};
-  const saved=owner===guest?guest.begin(session):owner.active(session);
+  const saved=owner===guest?await withExamLock(()=>store===guest&&guest.begin(session)):owner.active(session);
+  if(store!==owner)return;
   saveNotice(saved);
   if(!saved&&account.session)return;
   finishedSession=null;
@@ -195,6 +220,9 @@ async function finishSession(automatic=false){
   finally { submitting=false; }
 }
 async function submitLatest(automatic){
+  const selectedStore=store, selectedId=store.state.active?.id;
+  if(queuedEdits)await examEdits;
+  if(store!==selectedStore||store.state.active?.id!==selectedId)return;
   let current=store.state.active;
   if(!current)return;
   let changed=false;
@@ -225,10 +253,13 @@ async function submitLatest(automatic){
   const scored=scoreSession(current),endedAt=new Date().toISOString(),seconds=Math.min(86400,Math.max(0,Math.floor((Date.now()-Date.parse(current.startedAt))/1000)));
   const summary={id:current.id,mode:current.mode,endedAt,codes:[...current.codes],answers:[...current.answers],score:scored.score,seconds};
   const attempts=scored.items.map(item=>({id:crypto.randomUUID(),code:item.code,answer:item.answer,correct:item.correct,hinted:false,confidence:'unsure',elapsed:0,at:endedAt,cause:'none'}));
-  const saved=store.finish(summary,attempts);saveNotice(saved);if(!saved&&account.session)return;
+  const owner=store;
+  const saved=owner===guest?await withExamLock(()=>store===guest&&guest.finish(summary,attempts)):owner.finish(summary,attempts);
+  if(store!==owner)return;
+  saveNotice(saved);if(!saved&&account.session)return;
   if(store===guest && guest.state.active){
-    notice('답안이 바뀌어 제출을 중단했습니다. 최신 답안을 확인하세요.');
     render();
+    notice('답안이 바뀌어 제출을 중단했습니다. 최신 답안을 확인하세요.');
     return;
   }
   finishedSession=store.state.sessions.find(s=>s.id===summary.id)??null;route='exam';render();
@@ -285,6 +316,8 @@ function renderActive(session){
   const editable=()=>{const current=store.state.active;if(!current||current.id!==session.id)return false;if(!canEditSession(current)){finishSession(true);return false;}return true;};
   async function stopExam(){
     if(submitting||!editable())return;
+    if(queuedEdits)await examEdits;
+    if(!editable())return;
     const owner=store,expected=structuredClone(owner.state.active);
     if(!window.confirm('시험을 중단하고 작성한 답안을 버릴까요? 완료 기록은 남기지 않습니다.'))return;
     if(owner===guest){
@@ -292,7 +325,9 @@ function renderActive(session){
       await new Promise(resolve=>setTimeout(resolve,0));
       if(store!==owner||submitting)return;
       if(!canEditSession(expected)){finishSession(true);return;}
-      const {changed,saved}=guest.discard(expected);
+      const result=await withExamLock(()=>store===guest&&guest.discard(expected));
+      if(!result||store!==guest)return;
+      const {changed,saved}=result;
       if(changed){
         finishedSession=guest.state.sessions.find(s=>s.id===expected.id)??null;
         render();
@@ -307,15 +342,63 @@ function renderActive(session){
     finishedSession=null;
     render();
   }
-  input.addEventListener('input',()=>{if(!editable())return;const current=store.state.active;const next=structuredClone(current);next.answers[session.index]=input.value;showSaveState(store.active(next));updateMap();});
+  let expected=session.answers[session.index];
+  function edit(index,patch){
+    if(store!==guest){
+      const next=structuredClone(store.state.active);
+      if('answer' in patch)next.answers[index]=patch.answer;
+      if('flag' in patch)next.flagged=patch.flag?[...new Set([...next.flagged,index])]:next.flagged.filter(n=>n!==index);
+      if(patch.move)next.index=index;
+      return store.active(next);
+    }
+    return queueExamEdit(async()=>{
+      if(store!==guest||editor.cancelled)return false;
+      if('answer' in patch)patch.expected=expected;
+      for(;;){
+        const result=await withExamLock(()=>store===guest && guest.editExam(session.id,index,patch));
+        if(store!==guest||!result)return false;
+        if(result.status==='closed'){
+          render();
+          notice('다른 탭에서 시험을 종료했거나 바꿨습니다. 이전 답안을 저장하지 않았습니다.');
+          return false;
+        }
+        if(result.status==='conflict'){
+          if(!window.confirm('다른 탭에서 같은 문항의 답안을 변경했습니다. 지금 입력한 답안으로 교체할까요? 취소하면 다른 탭의 답안을 유지합니다.')){
+            editor.cancelled=true;
+            render();
+            return false;
+          }
+          patch.expected=result.latest;
+          continue;
+        }
+        if('answer' in patch)expected=patch.answer;
+        return result.saved;
+      }
+    });
+  }
+  async function saveEdit(patch){
+    if(!editable())return;
+    if(store===guest)saved.textContent='답안 저장 중…';
+    const ok=await edit(session.index,patch);
+    if(editor!==examEditor)return;
+    if(ok===undefined){saved.textContent='저장하지 못했습니다. 작성한 답안을 복사한 뒤 다시 시도하세요.';return;}
+    showSaveState(ok);
+    updateMap();
+  }
+  input.addEventListener('input',()=>saveEdit({answer:input.value}));
   const map=el('div',{class:'exam-map'}),flag=el('input',{id:'exam-flag',type:'checkbox',checked:session.flagged.includes(session.index)});
-  flag.addEventListener('change',()=>{if(!editable())return;const next=structuredClone(store.state.active);next.flagged=flag.checked?[...new Set([...next.flagged,session.index])]:next.flagged.filter(n=>n!==session.index);showSaveState(store.active(next));updateMap();});
+  flag.addEventListener('change',()=>saveEdit({flag:flag.checked}));
   function move(index){
     if(!editable())return;
     const current=store.state.active;
-    const saved=store.active({...structuredClone(current),index});
-    if(saved || !account.session)examPosition={id:current.id,index};
-    saveNotice(saved);
+    const result=edit(index,{move:true});
+    if(store===guest){
+      // Navigation is per tab. Do not leave the old textarea active while the lock is queued.
+      result.then(ok=>{
+        if(store===guest && guest.state.active?.id===session.id)saveNotice(ok);
+      });
+    }else saveNotice(result);
+    if(store===guest || result)examPosition={id:current.id,index};
     render();
     const heading=content.querySelector('.page-heading h1');
     if(heading){
@@ -425,6 +508,10 @@ window.addEventListener('storage',event=>{
     return;
   }
   if(event.key!==KEY && event.key!==null)return;
+  if(queuedEdits){refreshAfterEdits=true;return;}
+  refreshGuest();
+});
+function refreshGuest(){
   const previousId=guest.state.active?.id;
   guest.refresh();
   if(previousId && !guest.state.active && guest.state.sessions.some(s=>s.id===previousId)){
@@ -436,10 +523,10 @@ window.addEventListener('storage',event=>{
     render();
     if(keepNotice&&!store.error)notice(recordConflict);
   }
-});
+}
 window.addEventListener('online',()=>void account.session?.flush({pull:true,automatic:true}));
 window.addEventListener('beforeunload',event=>{
-  if(!guest.pending && (!practice || practice.graded || !practice.answer.trim()))return;
+  if(!queuedEdits && !guest.pending && (!practice || practice.graded || !practice.answer.trim()))return;
   event.preventDefault();
   event.returnValue=true;
 });

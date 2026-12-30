@@ -40,6 +40,56 @@ async function checkSettingsConflict(page, action) {
 }
 
 export const checks = {
+  async U02Conflict(page) {
+    await page.click("[data-route=exam]");
+    await page.getByRole("button", {name:"진단평가 시작"}).click();
+    const field = page.locator("#exam-answer");
+    await field.waitFor();
+    const key = "engineer-practice-v1";
+    for (const accept of [false,true]) {
+      const latest = accept ? "다시 변경" : "다른 탭의 답";
+      // A persisted answer can change before this tab receives its storage event.
+      await page.evaluate(([key,value])=>{
+        const state=JSON.parse(localStorage.getItem(key));
+        state.active.answers[0]=value;
+        localStorage.setItem(key,JSON.stringify(state));
+      }, [key,latest]);
+      const confirmed = page.waitForEvent("dialog").then(async d=>{
+        const message=d.message();
+        if(accept)await d.accept();else await d.dismiss();
+        return message;
+      });
+      await field.fill("내 답안");
+      assert.match(await confirmed,/같은 문항/);
+      const expected = accept ? "내 답안" : latest;
+      await page.waitForFunction(([key,value])=>
+        JSON.parse(localStorage.getItem(key)).active.answers[0]===value &&
+        document.querySelector("#exam-answer").value===value, [key,expected]);
+    }
+  },
+  async U02(page) {
+    await page.click("[data-route=exam]");
+    await page.getByRole("button", {name:"진단평가 시작"}).click();
+    const other = await page.context().newPage();
+    try {
+      await other.goto(page.url());
+      await other.click('button[aria-label^="2번 문제"]');
+      for (const tab of [page, other]) await tab.focus("#exam-answer");
+      await Promise.all([page.keyboard.insertText("첫째"), other.keyboard.insertText("둘째")]);
+      await page.waitForFunction(() => {
+        const answers = JSON.parse(localStorage.getItem("engineer-practice-v1")).active.answers;
+        return answers[0] === "첫째" && answers[1] === "둘째";
+      }, null, {timeout:3000});
+      await Promise.all([page.check("#exam-flag"), other.check("#exam-flag")]);
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem("engineer-practice-v1")).active.flagged.length === 2);
+      await page.reload();
+      for (const [n, value] of [[1, "첫째"], [2, "둘째"]]) {
+        await page.click('button[aria-label^="' + n + '번 문제"]');
+        assert.equal(await page.inputValue("#exam-answer"), value);
+        assert(await page.isChecked("#exam-flag"));
+      }
+    } finally { await other.close(); }
+  },
   async S01(page) {
     await page.click("[data-route=practice]");
     await page.fill("#practice-answer","정리 중인 답안");

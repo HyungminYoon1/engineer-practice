@@ -81,6 +81,26 @@ export function createStore(storage) {
     // Start only if the latest persisted record still has an empty exam slot.
     begin(session){return mutate(s=>{if(s.active)return false;s.active=session;});},
     active(session){return mutate(s=>{s.active=session;});},
+    editExam(id,index,patch){
+      let status='saved',latest;
+      const saved=mutate(s=>{
+        const exam=s.active;
+        if(!exam || exam.id!==id){status='closed';return false;}
+        if(!Number.isInteger(index)||index<0||index>=exam.codes.length)throw new RangeError('Invalid question');
+        if('answer' in patch){
+          latest=exam.answers[index];
+          if(latest!==patch.expected && latest!==patch.answer){status='conflict';return false;}
+          exam.answers[index]=patch.answer;
+        }
+        if('flag' in patch){
+          const flags=new Set(exam.flagged);
+          if(patch.flag)flags.add(index);else flags.delete(index);
+          exam.flagged=[...flags];
+        }
+        if(patch.move)exam.index=index;
+      });
+      return {status,saved:status==='saved'&&saved,latest};
+    },
     discard(expected){
       let changed=false;
       const saved=mutate(s=>{

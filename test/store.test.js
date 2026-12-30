@@ -38,6 +38,39 @@ test('active drafts and completed sessions validate deadlines and scores',()=>{
   assert.ok(store.finish(summary,[]));assert.equal(store.state.active,null);store.finish(summary,[]);assert.equal(store.state.sessions.length,1);
   const wrong=structuredClone(store.state);wrong.sessions[0].score=100;assert.throws(()=>validateState(wrong));
 });
+test('guest exam patches preserve other answers and flags and reject conflicting edits',()=>{
+  const storage=memory(),first=createStore(storage),second=createStore(storage);
+  const id=crypto.randomUUID();
+  first.begin({id,mode:'diagnostic',startedAt:new Date().toISOString(),deadline:null,codes:sessionCodes('diagnostic',6),answers:Array(20).fill(''),flagged:[],index:0});
+  second.refresh();
+  assert.ok(first.editExam(id,0,{expected:'',answer:'A',flag:true}).saved);
+  assert.ok(second.editExam(id,1,{expected:'',answer:'B',flag:true}).saved);
+  first.editExam(id,2,{move:true});
+  assert.deepEqual(first.state.active.answers.slice(0,2),['A','B']);
+  assert.deepEqual(first.state.active.flagged,[0,1]);
+  const before=storage.getItem(KEY);
+  const clash=second.editExam(id,0,{expected:'',answer:'C'});
+  assert.equal(clash.status,'conflict');
+  assert.equal(clash.latest,'A');
+  assert.equal(storage.getItem(KEY),before);
+  assert.ok(second.editExam(id,0,{expected:clash.latest,answer:'C'}).saved);
+  assert.equal(second.state.active.index,2);
+  assert.equal(second.state.active.answers[1],'B');
+  assert.ok(second.discard(second.state.active).saved);
+  assert.equal(first.editExam(id,2,{expected:'',answer:'late'}).status,'closed');
+  assert.equal(parseState(storage.getItem(KEY)).active,null);
+});
+test('stale guest exam edits cannot overwrite a submitted exam',()=>{
+  const storage=memory(),first=createStore(storage),second=createStore(storage);
+  const id=crypto.randomUUID(),answers=Array(20).fill(''),codes=sessionCodes('diagnostic',12);
+  first.begin({id,mode:'diagnostic',startedAt:new Date().toISOString(),deadline:null,codes,answers,flagged:[],index:0});
+  second.refresh();
+  first.finish({id,mode:'diagnostic',endedAt:new Date().toISOString(),codes,answers,score:0,seconds:1},[]);
+  const before=storage.getItem(KEY);
+  assert.equal(second.editExam(id,1,{flag:true}).status,'closed');
+  assert.equal(storage.getItem(KEY),before);
+  assert.equal(second.state.sessions.length,1);
+});
 test('attempt cap discards oldest only, other keys remain untouched',()=>{
   const storage=memory(),state=emptyState();state.attempts=Array.from({length:MAX_ATTEMPTS},()=>attempt());storage.setItem(KEY,JSON.stringify(state));const store=createStore(storage),old=state.attempts[0].id,last=attempt();store.append(last);
   assert.equal(store.state.attempts.length,MAX_ATTEMPTS);assert.ok(!store.state.attempts.some(a=>a.id===old));assert.equal(store.state.attempts.at(-1).id,last.id);assert.equal(storage.getItem('other-app'),'preserve');
