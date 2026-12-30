@@ -55,7 +55,15 @@ function openQuestion(code,concept=null,opener=null){
 }
 function formatDate(at){return new Date(at).toLocaleString('ko-KR',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});}
 function chip(group){const info=groups.find(g=>g.id===group);return el('span',{class:'group-chip '+info.color},info.name);}
-function chooseSelect(id,label,values,value,onChange){return el('div',{class:'field'},el('label',{for:id},label),el('select',{id,value,onChange:event=>onChange(event.target.value)},values.map(([key,name])=>el('option',{value:key,selected:key===String(value)},name))));}
+function chooseSelect(id,label,values,value,onChange){
+  const select=el('select',{id,value,onChange:event=>{
+    if(onChange(event.currentTarget.value)===false){
+      event.currentTarget.value=value;
+      event.currentTarget.focus({preventScroll:true});
+    }
+  }},values.map(([key,name])=>el('option',{value:key,selected:key===String(value)},name)));
+  return el('div',{class:'field'},el('label',{for:id},label),select);
+}
 function preferredPractice(conceptId=null){const codes=conceptId?selectCodes({concept:conceptId}):questionCodes;const seen=new Set(store.state.attempts.map(a=>a.code));return shuffled(codes,entropy()).find(code=>!seen.has(code))??codes[0];}
 function renderHome(){
   const attempts=store.state.attempts,due=reviewConcepts(attempts),summary=domainSummary(attempts),touched=concepts.filter(c=>conceptStatus(c.id,attempts).total).length,correct=attempts.filter(a=>a.correct&&!a.hinted).length;
@@ -100,15 +108,15 @@ function renderConcepts(){
 function renderPractice(){
   content.append(heading('문제 풀이','답안을 먼저 작성한 뒤 정답과 실행 과정을 확인합니다.',button('학습 길잡이',()=>go('guide'),'button subtle')));
   const values=[['all','모든 형식'],['c','C'],['java','Java'],['python','Python'],['sql','SQL'],['calculation','계산'],['scenario','사례 적용'],['term','개념 단답']];
-  const change=(key,value)=>{if(!leaveDraft()){render();return;}filters[key]=value;filters.concept=null;practice=null;render();};
+  const change=(key,value)=>{if(!leaveDraft())return false;filters[key]=value;filters.concept=null;practice=null;render();};
   const codes=selectCodes(filters);
   content.append(el('div',{class:'filters'},chooseSelect('practice-group','영역',[['all','모든 영역'],...groups.map(g=>[g.id,g.name])],filters.group,value=>change('group',value)),chooseSelect('practice-language','언어 · 형식',values,filters.language,value=>change('language',value)),chooseSelect('practice-difficulty','난이도',[['all','전체'],['1','기초'],['2','표준'],['3','응용']],filters.difficulty,value=>change('difficulty',value)),el('span',{class:'catalog-summary'},`${familyChoices(codes).length}유형 · ${codes.length}문항 (조건 변형 포함)${filters.concept?' · '+getConcept(filters.concept).title:''}`)));
   if(!codes.length){content.append(emptyMessage('문제가 없습니다','영역과 문제 유형의 조합을 바꿔주세요.',button('필터 초기화',()=>{filters={group:'all',language:'all',difficulty:'all',concept:null};render();},'button subtle')));return;}
   if(!codes.includes(practiceCode))practiceCode=codes[0];
   const q=getQuestion(practiceCode);
   const choices=familyChoices(codes),currentChoice=choices.find(item=>item.id===q.family);
-  const switchQuestion=code=>{if(code===practiceCode)return;if(!leaveDraft()){render();return;}practiceCode=code;practice=null;render();};
-  content.append(el('div',{class:'question-picker'},chooseSelect('practice-family','풀이 유형',choices.map((item,index)=>[item.id,item.language==='term'?`개념 단답 ${String(index+1).padStart(3,'0')}`:item.title]),q.family,value=>switchQuestion(choices.find(item=>item.id===value).codes[0])),chooseSelect('practice-variant','조건 선택',currentChoice.codes.map(code=>[code,`조건 ${getQuestion(code).variant+1} / ${currentChoice.codes.length}`]),q.code,switchQuestion),button('다른 유형',()=>switchQuestion(nextFamilyCode(q.code,codes)),'button subtle',{disabled:choices.length<2})));
+  const switchQuestion=code=>{if(code===practiceCode)return;if(!leaveDraft())return false;practiceCode=code;practice=null;render();};
+  content.append(el('div',{class:'question-picker'},chooseSelect('practice-family','풀이 유형',choices.map((item,index)=>[item.id,item.language==='term'?`개념 단답 ${String(index+1).padStart(3,'0')}`:item.title]),q.family,value=>switchQuestion(choices.find(item=>item.id===value).codes[0])),chooseSelect('practice-variant','조건 선택',currentChoice.codes.map(code=>[code,`조건 ${getQuestion(code).variant+1} / ${currentChoice.codes.length}`]),q.code,switchQuestion),button('다른 유형',event=>{if(switchQuestion(nextFamilyCode(q.code,codes))===false)event.currentTarget.focus({preventScroll:true});},'button subtle',{disabled:choices.length<2})));
   if(!practice||practice.code!==q.code)practice={code:q.code,answer:'',hinted:false,confidence:'unsure',started:performance.now(),graded:false,composing:false,attemptId:null};
   const ctx=practice,card=el('section',{class:'panel question-card'}),answerPanel=el('aside',{class:'panel answer-panel'});
   card.append(el('div',{class:'question-meta'},el('div',{class:'row'},chip(q.group),el('span',{}, {1:'기초',2:'표준',3:'응용'}[q.difficulty])),el('span',{class:'mono question-id'},ctx.graded?q.code+' · 자체 제작':'자체 제작')),questionBody(q,{showTitle:ctx.graded}));

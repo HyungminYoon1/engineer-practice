@@ -40,6 +40,34 @@ async function checkSettingsConflict(page, action) {
 }
 
 export const checks = {
+  async S01(page) {
+    await page.click("[data-route=practice]");
+    await page.fill("#practice-answer","정리 중인 답안");
+    const prompts = [];
+    page.removeAllListeners("dialog");
+    page.on("dialog",d => { prompts.push(d.message()); return d.dismiss(); });
+    for (const id of ["practice-language","practice-group","practice-difficulty","practice-family","practice-variant"]) {
+      const field = page.locator("#"+id);
+      if (await field.locator("option").count() < 2) continue;
+      const previous = await field.inputValue();
+      const count = prompts.length;
+      await field.focus();
+      await field.selectOption({index:1});
+      assert.equal(prompts.length,count+1);
+      assert.equal(await field.inputValue(),previous);
+      assert.equal(await field.evaluate(n=>document.activeElement===n),true);
+      assert.equal(await page.inputValue("#practice-answer"),"정리 중인 답안");
+    }
+    const other = page.getByRole("button",{name:"다른 유형",exact:true});
+    await other.press("Enter");
+    assert.equal(await other.evaluate(n=>n===document.activeElement),true);
+    assert.equal(await page.inputValue("#practice-answer"),"정리 중인 답안");
+    page.removeAllListeners("dialog");
+    page.on("dialog", d=>d.accept());
+    await page.selectOption("#practice-language","python");
+    assert.equal(await page.inputValue("#practice-language"),"python");
+    assert.equal(await page.inputValue("#practice-answer"),"");
+  },
   async R07(page) {
     await page.click("[data-route=practice]");
     await page.fill("#practice-answer", "임시 답안");
